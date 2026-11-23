@@ -47,15 +47,28 @@ class RecognitionService {
   /// Returns {'success': true, 'word': String?, 'confidence': double,
   /// 'top3': List, 'uncertain': bool, 'reason': String?, 'hands_found': ...}
   /// or {'success': false, 'message': String}.
+  /// Optional: [camera] ('front' / 'back'), [rawCount] (real camera frames in
+  /// the sign), [durationMs] and [handFrames] - the server logs them and uses
+  /// the camera to keep one mirror tracker per camera.
   Future<Map<String, dynamic>> classifySequence({
     required String token,
     required List<List<double>> frames,
+    String? camera,
+    int? rawCount,
+    int? durationMs,
+    int? handFrames,
   }) async {
     try {
       final response = await _dio.post(
         '$baseUrl/classify-sequence',
-        // NOTE: the JSON key below ('frames') must match recognition.py.
-        data: {'frames': frames},
+        // NOTE: the JSON keys below must match SequenceSchema in recognition.py.
+        data: {
+          'frames': frames,
+          if (camera != null) 'camera': camera,
+          if (rawCount != null) 'raw_count': rawCount,
+          if (durationMs != null) 'duration_ms': durationMs,
+          if (handFrames != null) 'hand_frames': handFrames,
+        },
         options: _authHeader(token, receiveTimeout: const Duration(seconds: 30)),
       );
       if (response.statusCode == 200 && response.data is Map) {
@@ -84,7 +97,31 @@ class RecognitionService {
   Future<Map<String, dynamic>> classifyExpression({
     required String token,
     required List<List<double>> vectors,
+    List<String>? crops, // 64 x 64 grey face pictures (base64), if available
   }) async {
+    // 1. The picture-based expression CNN (FER+). If the server does not have
+    //    it (404 / 503), fall back to the landmark model below.
+    if (crops != null && crops.isNotEmpty) {
+      try {
+        final response = await _dio.post(
+          '$baseUrl/expression-image',
+          data: {'faces': crops},
+          options: _authHeader(token),
+        );
+        if (response.statusCode == 200 && response.data is Map) {
+          return {
+            'success': true,
+            'results': List<Map<String, dynamic>>.from(
+                (response.data['results'] as List)
+                    .map((e) => Map<String, dynamic>.from(e))),
+          };
+        }
+      } on DioException catch (_) {
+        // fall through to the landmark model
+      }
+    }
+
+    // 2. The landmark model.
     try {
       final response = await _dio.post(
         '$baseUrl/expression',

@@ -138,7 +138,6 @@ class _LoginScreenState extends State<LoginScreen> {
         ),
       ),
     );
-    controller.dispose();
   }
 
   @override

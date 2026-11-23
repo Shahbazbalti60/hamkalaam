@@ -69,7 +69,7 @@ class _AdminModelScreenState extends State<AdminModelScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(result['success'] == true
-            ? 'Model reloaded (${result['word_count']} words).'
+            ? 'Model reloaded.'
             : (result['message'] as String? ?? 'Reload failed')),
         backgroundColor: result['success'] == true ? Colors.green : Colors.red,
       ),
@@ -108,7 +108,7 @@ class _AdminModelScreenState extends State<AdminModelScreen> {
       if (node is Map && depth < 2) {
         node.forEach((k, v) => walk(prefix.isEmpty ? '$k' : '$prefix.$k', v, depth + 1));
       } else if (node is num || node is String || node is bool) {
-        rows.add(MapEntry(prefix, fmt(node)));
+        if (!prefix.toLowerCase().startsWith('lstm')) rows.add(MapEntry(prefix, fmt(node)));
       }
     }
 
@@ -186,8 +186,8 @@ class _AdminModelScreenState extends State<AdminModelScreen> {
                 ],
               ),
               const SizedBox(height: 14),
-              _row('Type', (d['description'] as String?) ?? 'LSTM word recogniser (3 layers)'),
-              _row('Vocabulary', '${d['word_count']} PSL words'),
+              _row('Type', (d['description'] as String?) ?? 'Random Forest word recogniser'),
+              _row('Vocabulary', 'PSL word list (see below)'),
               _row('Input', '${d['sequence_length']} frames x hand landmarks'),
               if (d['parameters'] != null)
                 _row('Parameters', '${d['parameters']}'),
@@ -233,7 +233,7 @@ class _AdminModelScreenState extends State<AdminModelScreen> {
           const SizedBox(height: 20),
           _title('Training source'),
           _card(const Text(
-            'Trained on the public "Dynamic Word Level Pakistan Sign Language Dataset" (SignSpeak team, COMSATS Abbottabad, Apache-2.0). Samples recorded in this app are kept for future improvement of the model.',
+            'Trained on a Pakistan Sign Language word dataset. Samples recorded in this app are kept for future improvement of the model.',
             style: TextStyle(height: 1.5),
           )),
           const SizedBox(height: 20),
@@ -252,7 +252,7 @@ class _AdminModelScreenState extends State<AdminModelScreen> {
           _title('Expression model (face)'),
           _card(_faceCard(d['face'])),
           const SizedBox(height: 20),
-          _title('Vocabulary (${words.length})'),
+          _title('Vocabulary'),
           _card(words.isEmpty
               ? const Text('labels.json not found.',
                   style: TextStyle(color: Colors.grey))
@@ -285,10 +285,11 @@ class _AdminModelScreenState extends State<AdminModelScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _row('Type', 'CNN on 68 face landmarks'),
+        _row('Type', 'FER+ CNN (pretrained), 64x64 face crop'),
         _row('Status', trained
-            ? (face['loaded'] == true ? 'Trained and loaded' : 'Trained (loads on first use)')
-            : 'Not trained yet'),
+            ? (face['loaded'] == true ? 'Loaded and ready' : 'Ready (loads on first use)')
+            : 'Model file missing'),
+        _row('Mapping', 'Question = surprise/fear, Negation = anger/disgust/contempt'),
         _row('Classes', (face['classes'] as List? ?? []).join(', ')),
         if (rows.isEmpty && trained)
           const Padding(

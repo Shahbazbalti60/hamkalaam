@@ -162,8 +162,12 @@ class MediaPipeService {
       final pts = (face['points'] as List<dynamic>)
           .map((v) => (v as num).toDouble())
           .toList();
+      final crop = face['crop'] as String?;
       _face = pts.length == 136
-          ? FaceReading(detected: true, points: pts)
+          ? FaceReading(
+              detected: true,
+              points: pts,
+              crop: (crop == null || crop.isEmpty) ? null : crop)
           : FaceReading.none;
     } else {
       _face = FaceReading.none;

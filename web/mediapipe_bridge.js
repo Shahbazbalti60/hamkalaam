@@ -49,7 +49,48 @@ window.hamkalaamMediaPipe = (function () {
   const FACE_EVERY_MS = 120;           // face is checked about 8 times a second
   let faceLandmarker = null;
   let lastFaceT = -1000;
-  let latestFace = { detected: false, points: [] };
+  let latestFace = { detected: false, points: [], crop: "" };
+
+  // A 64 x 64 grey picture of the face for the server's expression CNN (FER+).
+  // Returned as base64 text of 4096 bytes. "" if it cannot be made.
+  const FACE_PIC = 64;
+  let facePicCanvas = null;
+  let facePicCtx = null;
+  function faceCrop(face, W, H) {
+    try {
+      let minX = 1, minY = 1, maxX = 0, maxY = 0;
+      for (let i = 0; i < face.length; i++) {
+        const p = face[i];
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+      const cx = ((minX + maxX) / 2) * W;
+      const cy = ((minY + maxY) / 2) * H;
+      const side = Math.max((maxX - minX) * W, (maxY - minY) * H) * 1.1;
+      if (!(side > 20)) return "";
+      if (!facePicCanvas) {
+        facePicCanvas = document.createElement("canvas");
+        facePicCanvas.width = FACE_PIC;
+        facePicCanvas.height = FACE_PIC;
+        facePicCtx = facePicCanvas.getContext("2d", { willReadFrequently: true });
+      }
+      facePicCtx.drawImage(hiddenVideo, cx - side / 2, cy - side / 2, side, side, 0, 0, FACE_PIC, FACE_PIC);
+      const d = facePicCtx.getImageData(0, 0, FACE_PIC, FACE_PIC).data;
+      const grey = new Uint8Array(FACE_PIC * FACE_PIC);
+      for (let i = 0, j = 0; i < d.length; i += 4, j++) {
+        grey[j] = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+      }
+      let s = "";
+      for (let i = 0; i < grey.length; i += 1024) {
+        s += String.fromCharCode.apply(null, grey.subarray(i, i + 1024));
+      }
+      return btoa(s);
+    } catch (e) {
+      return "";
+    }
+  }
 
   async function init() {
     if (handLandmarker) return true; // already initialized
@@ -144,7 +185,7 @@ window.hamkalaamMediaPipe = (function () {
       hiddenVideo = null;
     }
     latestResult = { handDetected: false, handCount: 0, landmarks: [] };
-    latestFace = { detected: false, points: [] };
+    latestFace = { detected: false, points: [], crop: "" };
   }
 
   function round5(v) {
@@ -327,9 +368,9 @@ window.hamkalaamMediaPipe = (function () {
               pts.push(Math.round(p.x * W * 100) / 100);
               pts.push(Math.round(p.y * H * 100) / 100);
             }
-            latestFace = { detected: true, points: pts };
+            latestFace = { detected: true, points: pts, crop: faceCrop(face, W, H) };
           } else {
-            latestFace = { detected: false, points: [] };
+            latestFace = { detected: false, points: [], crop: "" };
           }
         } catch (e) {
           console.error("FaceLandmarker error:", e);

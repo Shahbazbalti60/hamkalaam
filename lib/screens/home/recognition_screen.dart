@@ -490,6 +490,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
       final result = await _recognitionService.classifyExpression(
         token: token,
         vectors: [face.points],
+        crops: face.crop == null ? null : [face.crop!],
       );
       if (!mounted || !_listening) return;
       if (result['success'] == true) {
@@ -620,6 +621,10 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
     final result = await _recognitionService.classifySequence(
       token: token,
       frames: seg.frames,
+      camera: kIsWeb ? null : (_mediaPipeService.usingBackCamera ? 'back' : 'front'),
+      rawCount: seg.rawCount,
+      durationMs: seg.durationMs,
+      handFrames: seg.handFrames,
     );
     if (!mounted) return;
     if (!_listening) {
@@ -885,7 +890,8 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
                     '1. Tap "Start Signing"\n'
                     '2. Sign your words. Put your hands down for a moment between words\n'
                     '3. Each word appears in Urdu as you sign\n'
-                    '4. When you stop signing for a few seconds (change it with the timer icon), the sentence is made and spoken automatically',
+                    '4. When you stop signing for a few seconds (change it with the timer icon), the sentence is made and spoken automatically\n'
+                    '5. For one-hand signs, use your right hand. Show your left hand alone only for the word left_hand',
                     style: TextStyle(height: 1.6),
                   ),
                   actions: [

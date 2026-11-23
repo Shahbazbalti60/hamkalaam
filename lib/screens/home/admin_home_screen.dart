@@ -6,8 +6,8 @@ import '../auth/login_screen.dart';
 import '../admin/admin_user_management_screen.dart';
 import '../admin/admin_dataset_screen.dart';
 import '../admin/admin_model_screen.dart';
-import '../admin/expression_capture_screen.dart';
 import '../admin/admin_stats_screen.dart';
+import '../admin/admin_live_test_screen.dart';
 import 'profile_screen.dart';
 
 class AdminHomeScreen extends StatefulWidget {
@@ -223,17 +223,6 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
 
               const SizedBox(height: 12),
 
-              _AdminActionCard(
-                icon: Icons.face_retouching_natural,
-                title: 'Expression Samples',
-                subtitle: 'Record face expressions to train the expression model',
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const ExpressionCaptureScreen()),
-                  );
-                },
-              ),
 
               const SizedBox(height: 12),
 
@@ -259,6 +248,20 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                   Navigator.push(
                     context,
                     MaterialPageRoute(builder: (_) => const AdminStatsScreen()),
+                  );
+                },
+              ),
+
+              const SizedBox(height: 12),
+
+              _AdminActionCard(
+                icon: Icons.fact_check_outlined,
+                title: 'Live Accuracy Test',
+                subtitle: 'Sign each word 3-5 times and measure real live accuracy (test only)',
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const AdminLiveTestScreen()),
                   );
                 },
               ),
