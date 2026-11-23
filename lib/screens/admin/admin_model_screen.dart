@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../../data/psl_words_ur.dart';
 import '../../services/admin_service.dart';
 import '../../services/auth_service.dart';
+import '../../services/live_test_service.dart';
 
 /// Admin "Model Management": what the recogniser is, where it comes
 /// from, measured accuracy, and a button to load the model files again.
@@ -16,6 +17,9 @@ class AdminModelScreen extends StatefulWidget {
 class _AdminModelScreenState extends State<AdminModelScreen> {
   static const Color _navy = Color(0xFF1F3864);
   final AdminService _service = AdminService();
+  // Same source as the Live Accuracy Test screen (GET /api/admin/live-test/summary).
+  final LiveTestService _liveService = LiveTestService();
+  Map<String, dynamic>? _live;
 
   bool _loading = true;
   bool _reloading = false;
@@ -44,15 +48,21 @@ class _AdminModelScreenState extends State<AdminModelScreen> {
       _loading = true;
       _error = null;
     });
+    final liveFuture = _liveService.getSummary(token);
     final result = await _service.getModelStatus(token);
+    final live = await liveFuture;
     if (!mounted) return;
+    final liveData =
+        live['success'] == true ? live['data'] as Map<String, dynamic>? : null;
     if (result['success'] == true) {
       setState(() {
         _data = result['data'] as Map<String, dynamic>;
+        _live = liveData;
         _loading = false;
       });
     } else {
       setState(() {
+        _live = liveData;
         _loading = false;
         _error = result['message'] as String? ?? 'Could not load model status';
       });
@@ -116,6 +126,41 @@ class _AdminModelScreenState extends State<AdminModelScreen> {
     return rows;
   }
 
+  /// "Measured test results": only these rows, in this order. Every other key
+  /// in the results file (notes etc.) is hidden. A missing key is skipped.
+  List<MapEntry<String, String>> _measuredRows(dynamic results, int wordCount) {
+    if (results is! Map) return [];
+    final rows = <MapEntry<String, String>>[];
+    if (wordCount > 0) rows.add(MapEntry('Words', '$wordCount'));
+    void add(String label, String key, {bool percent = false}) {
+      final v = results[key];
+      if (v is! num) return;
+      rows.add(MapEntry(
+          label, percent ? '${(v * 100).toStringAsFixed(1)}%' : '${v.round()}'));
+    }
+
+    add('Training clips', 'forest_clips');
+    add('Trees', 'forest_trees');
+    add('Accuracy on an unseen device', 'forest_lodo_acc', percent: true);
+    add('Top-3 accuracy', 'forest_lodo_top3', percent: true);
+    return rows;
+  }
+
+  /// Live test rows: the same summary fields and the same % format as the
+  /// Live Accuracy Test screen. Hidden when there are no live test clips.
+  List<MapEntry<String, String>> _liveRows() {
+    final d = _live;
+    final clips = (d?['clips'] as num?)?.toInt() ?? 0;
+    if (d == null || clips == 0) return [];
+    String pct(dynamic v) =>
+        v == null ? '-' : '${((v as num) * 100).toStringAsFixed(1)}%';
+    return [
+      MapEntry('Live test accuracy', pct(d['accuracy'])),
+      MapEntry('Live test, correct word in top 3', pct(d['top3_accuracy'])),
+      MapEntry('Live test clips', '$clips'),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -156,7 +201,7 @@ class _AdminModelScreenState extends State<AdminModelScreen> {
         ? Map<String, dynamic>.from(d['model_file'])
         : null;
     final words = (d['words'] as List? ?? []).map((e) => e.toString()).toList();
-    final resultRows = _resultRows(d['results']);
+    final resultRows = [..._measuredRows(d['results'], words.length), ..._liveRows()];
 
     return RefreshIndicator(
       onRefresh: _load,
