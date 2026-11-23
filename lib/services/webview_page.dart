@@ -113,9 +113,12 @@ window.hamkalaamMediaPipe = (function () {
 
   async function init() {
     if (handLandmarker) return true; // already initialized
+    const log = (stage, m) => { try { if (window.hkLog) window.hkLog(stage, m); } catch (e) {} };
+    log("Loading the sign detector...", "loading MediaPipe library");
     const vision = await FilesetResolver.forVisionTasks(
       "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.20/wasm"
     );
+    log("Loading hand model...", "library ready");
     const makeHand = (delegate) =>
       HandLandmarker.createFromOptions(vision, {
         baseOptions: {
@@ -126,12 +129,15 @@ window.hamkalaamMediaPipe = (function () {
         runningMode: "VIDEO",
         numHands: 2,
       });
+    let handDelegate = "GPU";
     try {
       handLandmarker = await makeHand("GPU");
     } catch (e) {
       console.warn("GPU delegate failed, using CPU:", e);
+      handDelegate = "CPU";
       handLandmarker = await makeHand("CPU");
     }
+    log("Loading face model...", "hand model ready (" + handDelegate + ")");
 
     // The face model is optional: if it cannot be loaded the hand
     // recognition still works and the expression badge says "no face".
@@ -155,6 +161,7 @@ window.hamkalaamMediaPipe = (function () {
       console.warn("Face model could not be loaded:", e);
       faceLandmarker = null;
     }
+    log(null, "face model " + (faceLandmarker ? "ready" : "NOT loaded"));
     return true;
   }
 
@@ -536,6 +543,8 @@ const mp = window.hamkalaamMediaPipe;
 const info = document.getElementById("hkinfo");
 function post(o){ try{ Hamkalaam.postMessage(JSON.stringify(o)); }catch(e){} }
 let pump = null;
+let stopWanted = false;
+window.hkLog = function(stage, message){ post({type:'log', stage: stage, message: String(message)}); };
 window.hkInit = async function(){
   mp.setAspectRef(1.5);   // phone picture-shape correction (see mediapipe_bridge.js)
   post({type:'log', message:'module running, loading models...'});
@@ -543,14 +552,18 @@ window.hkInit = async function(){
   catch(e){ post({type:'error', where:'init', message:String(e)}); }
 };
 window.hkStart = async function(facing){
+  stopWanted = false;
   post({type:'log', message:'asking camera...'});
   try {
     const v = document.getElementById('hk-video');
     if (v) v.style.transform = (facing === 'environment') ? 'none' : 'scaleX(-1)';
-    await mp.startDetection(facing || 'user'); startPump(); post({type:'started'}); }
+    await mp.startDetection(facing || 'user');
+    if (stopWanted) { mp.stopDetection(); post({type:'log', message:'screen closed while starting - camera stopped'}); return; }
+    startPump(); post({type:'started'}); }
   catch(e){ post({type:'error', where:'start', message:String(e)}); }
 };
 window.hkStop = function(){
+  stopWanted = true;
   try { mp.stopContinuous(); mp.stopDetection(); } catch(e){}
   if (pump){ clearInterval(pump); pump = null; }
   post({type:'stopped'});

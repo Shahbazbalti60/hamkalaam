@@ -58,6 +58,14 @@ external JSNumber _jsGetBrightness();
 /// and exposes it as a Dart stream. It can also record a fixed
 /// "window" of frames (see [recordWindow]) for the sequence model.
 class MediaPipeService {
+  MediaPipeService();
+  static MediaPipeService? _shared;
+  static MediaPipeService get shared => _shared ??= MediaPipeService();
+  static void resetShared() => _shared?.release();
+
+  /// Same API as the phone version; on the web there are no loading stages.
+  final ValueNotifier<String> stage = ValueNotifier<String>('');
+
   Timer? _pollTimer;
   final _controller = StreamController<HandDetectionResult>.broadcast();
 
@@ -262,5 +270,11 @@ class MediaPipeService {
   void dispose() {
     stopDetection();
     _controller.close();
+  }
+
+  /// A screen is closing: camera off, nothing else thrown away.
+  void release() {
+    stopContinuous();
+    stopDetection();
   }
 }

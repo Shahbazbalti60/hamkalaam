@@ -35,7 +35,7 @@ class _LiveTestRecordScreenState extends State<LiveTestRecordScreen> {
   static const Color _navy = Color(0xFF1F3864);
   static const int _waitForSignMs = 15000; // give up if nobody signs
 
-  final MediaPipeService _mp = MediaPipeService(); // starts with the FRONT camera
+  final MediaPipeService _mp = MediaPipeService.shared; // front camera again on every open
   final LiveTestService _service = LiveTestService();
   late final Map<String, int> _counts = Map.of(widget.clipsPerWord);
   late int _index = widget.startIndex;
@@ -62,6 +62,7 @@ class _LiveTestRecordScreenState extends State<LiveTestRecordScreen> {
   @override
   void initState() {
     super.initState();
+    _mp.stage.addListener(_onStage);
     _handSub = _mp.results.listen((r) {
       if (mounted && r.handDetected != _hand) setState(() => _hand = r.handDetected);
     });
@@ -72,9 +73,14 @@ class _LiveTestRecordScreenState extends State<LiveTestRecordScreen> {
   void dispose() {
     _timer?.cancel();
     _handSub?.cancel();
-    _mp.stopContinuous();
-    _mp.dispose();
+    _mp.stage.removeListener(_onStage);
+    _mp.release(); // camera off; detector stays loaded for next time
     super.dispose();
+  }
+
+  /// Redraw when the detector's loading text changes or its WebView is rebuilt.
+  void _onStage() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _startCamera() async {
@@ -298,7 +304,14 @@ class _LiveTestRecordScreenState extends State<LiveTestRecordScreen> {
       children: [
         if (preview != null) preview,
         if (!_ready)
-          const Center(child: CircularProgressIndicator(color: Colors.white38)),
+          Center(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const CircularProgressIndicator(color: Colors.white38),
+              const SizedBox(height: 12),
+              Text(_mp.stage.value.isEmpty ? 'Starting camera...' : _mp.stage.value,
+                  style: const TextStyle(color: Colors.white54, fontSize: 13)),
+            ]),
+          ),
         if (_ready)
           Positioned(
             top: 10,

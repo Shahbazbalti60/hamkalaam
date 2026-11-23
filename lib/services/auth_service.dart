@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:jwt_decoder/jwt_decoder.dart';
 import '../config/app_config.dart';
 import 'api_client.dart';
+import 'mediapipe_service.dart';
 
 class AuthService extends ChangeNotifier {
   /// The single AuthService created by Provider. ApiClient uses this to
@@ -240,6 +241,7 @@ class AuthService extends ChangeNotifier {
     _userName = null;
     _userEmail = null;
     await _storage.delete(key: 'access_token');
+    MediaPipeService.resetShared(); // camera off, kept detector thrown away
     notifyListeners();
   }
 

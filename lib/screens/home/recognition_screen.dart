@@ -77,7 +77,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
   String _cameraStatus = 'Starting camera...';
 
   // --- MediaPipe ---
-  final MediaPipeService _mediaPipeService = MediaPipeService();
+  final MediaPipeService _mediaPipeService = MediaPipeService.shared;
   StreamSubscription? _handSub;
   bool _handDetected = false;
   int _handCount = 0;
@@ -108,6 +108,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
   void initState() {
     super.initState();
     _loadPause();
+    _mediaPipeService.stage.addListener(_onStage);
     _initializeCameraFuture = _initCamera();
     _playerSub = _audioPlayer.onPlayerStateChanged.listen((state) {
       if (mounted) setState(() => _playerState = state);
@@ -122,6 +123,11 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
         });
       }
     });
+  }
+
+  /// Redraw when the detector's loading text changes or its WebView is rebuilt.
+  void _onStage() {
+    if (mounted) setState(() {});
   }
 
   String _urdu(String label) => pslUrdu[label] ?? label;
@@ -322,8 +328,8 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
     _handSub?.cancel();
     _playerSub?.cancel();
     _cameraController?.dispose();
-    _mediaPipeService.stopContinuous();
-    _mediaPipeService.dispose();
+    _mediaPipeService.stage.removeListener(_onStage);
+    _mediaPipeService.release(); // camera off; detector stays loaded for next time
     _audioPlayer.dispose();
     super.dispose();
   }
@@ -1403,7 +1409,9 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
                     const CircularProgressIndicator(color: Colors.white38),
                     const SizedBox(height: 14),
                     Text(
-                      _cameraStatus,
+                      _mediaPipeService.stage.value.isEmpty
+                          ? _cameraStatus
+                          : _mediaPipeService.stage.value,
                       textAlign: TextAlign.center,
                       style:
                           const TextStyle(color: Colors.white54, fontSize: 13),

@@ -17,6 +17,20 @@ import 'webview_page.dart';
 /// has the same public methods as the web version, so the recognition
 /// screen does not care which one it is talking to.
 class MediaPipeService {
+  MediaPipeService();
+
+  /// ONE detector for the whole app on the phone: the WebView, the page and the
+  /// hand + face models stay loaded between screens. Screens call [release]
+  /// when they close (camera off), never [dispose].
+  static MediaPipeService? _shared;
+  static MediaPipeService get shared => _shared ??= MediaPipeService();
+
+  /// Logout: camera off and the shared WebView thrown away.
+  static void resetShared() {
+    _shared?._destroy();
+    _shared = null;
+  }
+
   WebViewController? _controller;
   final _results = StreamController<HandDetectionResult>.broadcast();
 
@@ -27,6 +41,15 @@ class MediaPipeService {
   bool _started = false;
   String? _lastError;
   String _facing = 'user'; // 'user' = front camera, 'environment' = back
+
+  bool _broken = false; // the page reported an error -> rebuild on next open
+  bool _reused = false; // this open uses an already-loaded page
+  bool _wantRunning = false; // false once the screen has released the camera
+  Future<bool>? _permission; // Android camera permission check (runs while the page loads)
+  final Stopwatch _clock = Stopwatch();
+
+  /// Short loading text for the screens ("Loading hand model..." etc.), '' when done.
+  final ValueNotifier<String> stage = ValueNotifier<String>('');
 
   FaceReading _face = FaceReading.none;
   SegmentStatus _status = SegmentStatus.idle;
@@ -43,18 +66,52 @@ class MediaPipeService {
   /// The camera picture. Null until [init] has been called.
   Widget? get previewWidget {
     final c = _controller;
-    return c == null ? null : WebViewWidget(controller: c);
+    return c == null ? null : WebViewWidget(key: ObjectKey(c), controller: c);
   }
 
   // ---- loading ---------------------------------------------------------
 
   /// Creates the WebView (immediately, before the first await, so the
   /// screen can show it) and loads the detector. Safe to call twice.
+  /// A detector that is already loaded is reused (after a quick check that
+  /// it still answers); a failed or broken one is rebuilt.
   Future<bool> init() {
-    if (_ready) return Future.value(true);
-    if (_readyC != null) return _readyC!.future;
+    // already loaded: make sure the page still answers, otherwise build a new one
+    if (_ready && !_broken && _controller != null) {
+      _clock
+        ..reset()
+        ..start();
+      return _isAlive().then((alive) {
+        if (alive) {
+          _reused = true;
+          _log('reusing the loaded detector');
+          return true;
+        }
+        _log('kept detector did not answer - rebuilding');
+        _destroy();
+        return init();
+      });
+    }
+    if (_readyC != null && !_readyC!.isCompleted) return _readyC!.future; // still loading
+    if (_controller != null) {
+      _log('last load failed or reported an error - rebuilding');
+      _destroy();
+    }
+    return _build();
+  }
+
+  Future<bool> _build() {
     _readyC = Completer<bool>();
+    _ready = false;
+    _started = false;
+    _broken = false;
+    _reused = false;
     _lastError = null;
+    _clock
+      ..reset()
+      ..start();
+    _log('building a new WebView');
+    _setStage('Loading the sign detector...');
 
     final c = WebViewController(
       onPermissionRequest: (request) => request.grant(),
@@ -64,13 +121,17 @@ class MediaPipeService {
       ..addJavaScriptChannel('Hamkalaam', onMessageReceived: _onMessage)
       ..setNavigationDelegate(NavigationDelegate(
         onWebResourceError: (e) {
-          if (e.isForMainFrame == true) _fail('Page error: ${e.description}');
+          if (e.isForMainFrame == true) {
+            _broken = true;
+            _fail('Page error: ${e.description}');
+          }
         },
       ));
     _controller = c;
 
-    () async {
-      // The Android camera permission has to be asked for by the app itself.
+    // The Android camera permission has to be asked for by the app itself.
+    // It runs WHILE the page loads (before, the page waited for it).
+    _permission = () async {
       try {
         final cams = await availableCameras();
         final front = cams.firstWhere(
@@ -80,20 +141,67 @@ class MediaPipeService {
             CameraController(front, ResolutionPreset.low, enableAudio: false);
         await cc.initialize();
         await cc.dispose();
+        _log('camera permission OK');
+        return true;
       } catch (_) {
+        _broken = true;
         _fail('Camera permission was refused. Allow the camera for this app '
             'in the phone settings and try again.');
-        return;
+        return false;
       }
-      await c.loadHtmlString(kWebViewPageHtml, baseUrl: 'https://hamkalaam.app/');
     }();
+    c.loadHtmlString(kWebViewPageHtml, baseUrl: 'https://hamkalaam.app/');
 
     // Safety net: the page should be ready well within a minute.
     return _readyC!.future.timeout(const Duration(seconds: 90), onTimeout: () {
+      _broken = true;
       _fail('The hand detector took too long to load. Check the internet '
           'connection and try again.');
       return false;
     });
+  }
+
+  /// True when the kept page still runs our script (3 s limit).
+  Future<bool> _isAlive() async {
+    try {
+      final r = await _controller!
+          .runJavaScriptReturningResult('typeof window.hkStart')
+          .timeout(const Duration(seconds: 3));
+      return r.toString().contains('function');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Camera off and the WebView thrown away (used for rebuild and logout).
+  void _destroy() {
+    final c = _controller;
+    _controller = null;
+    _ready = false;
+    _started = false;
+    _wantRunning = false;
+    _readyC = null;
+    _startedC = null;
+    _segments.clear();
+    _face = FaceReading.none;
+    _status = SegmentStatus.idle;
+    if (c != null) {
+      () async {
+        try {
+          await c.runJavaScript('hkStop()');
+        } catch (_) {}
+        try {
+          await c.loadRequest(Uri.parse('about:blank'));
+        } catch (_) {}
+      }();
+    }
+  }
+
+  void _log(String text) =>
+      debugPrint('[detector ${_clock.elapsedMilliseconds} ms] $text');
+
+  void _setStage(String s) {
+    if (stage.value != s) stage.value = s;
   }
 
   /// Runs a JavaScript line; a failure (page already closed) is ignored.
@@ -117,8 +225,14 @@ class MediaPipeService {
       return;
     }
     switch (msg['type']) {
+      case 'log':
+        _log('page: ${msg['message']}');
+        final s = msg['stage'];
+        if (s is String) _setStage(s);
+        break;
       case 'ready':
         _ready = true;
+        _log('READY (models loaded)');
         if (_readyC != null && !_readyC!.isCompleted) _readyC!.complete(true);
         break;
       case 'started':
@@ -128,6 +242,8 @@ class MediaPipeService {
         }
         break;
       case 'error':
+        _broken = true;
+        _log('ERROR ${msg['where']}: ${msg['message']}');
         _fail('Detector error (${msg['where']}): ${msg['message']}');
         break;
       case 'tick':
@@ -203,16 +319,45 @@ class MediaPipeService {
   // ---- camera ------------------------------------------------------------
 
   /// Starts the camera (the picture appears in [previewWidget]).
+  /// A kept detector that cannot start the camera is rebuilt once.
   Future<bool> startDetection() async {
     if (_started) return true;
+    _wantRunning = true;
+    var ok = await _startOnce();
+    if (!ok && _reused && _wantRunning) {
+      _log('kept detector could not start the camera - rebuilding once');
+      _destroy();
+      _wantRunning = true;
+      _lastError = null;
+      ok = await _startOnce();
+    }
+    return ok;
+  }
+
+  Future<bool> _startOnce() async {
     final ok = await init();
     if (!ok || _controller == null) return false;
+    if (_permission != null && !await _permission!) return false;
+    if (!_wantRunning) return false; // the screen closed while loading
+    _setStage('Starting camera...');
     _startedC = Completer<bool>();
     await _js("hkStart('$_facing')");
-    return _startedC!.future.timeout(const Duration(seconds: 25), onTimeout: () {
+    final started = await _startedC!.future
+        .timeout(const Duration(seconds: 25), onTimeout: () {
+      _broken = true;
       _fail('The camera did not start.');
       return false;
     });
+    if (started && !_wantRunning) {
+      _js('hkStop()'); // screen closed while the camera was starting
+      _started = false;
+      return false;
+    }
+    if (started) {
+      _log('camera started (${_reused ? 'kept' : 'new'} detector)');
+      _setStage('');
+    }
+    return started;
   }
 
   /// Switches between the front and the back camera. Returns true when the
@@ -303,5 +448,17 @@ class MediaPipeService {
   void dispose() {
     stopDetection();
     _results.close();
+  }
+
+  /// A screen is closing: camera OFF (hkStop stops the camera tracks), page and
+  /// models kept. The next screen starts with the front camera, as before.
+  void release() {
+    _wantRunning = false;
+    stopContinuous();
+    stopDetection();
+    _facing = 'user';
+    _windowC = null;
+    _setStage('');
+    _log('released (camera off, detector kept)');
   }
 }
