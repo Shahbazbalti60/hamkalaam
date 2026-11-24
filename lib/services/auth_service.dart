@@ -176,8 +176,11 @@ class AuthService extends ChangeNotifier {
     return {'success': false, 'message': 'Something went wrong'};
   }
 
+  /// [adminCode] is only sent when [role] is 'Admin'. The server checks it;
+  /// the app never knows the real code.
   Future<Map<String, dynamic>> register(
-      String name, String email, String password, String role) async {
+      String name, String email, String password, String role,
+      {String? adminCode}) async {
     _isLoading = true;
     notifyListeners();
 
@@ -189,6 +192,7 @@ class AuthService extends ChangeNotifier {
           'email': email,
           'password': password,
           'role': role,
+          if (role == 'Admin') 'admin_code': adminCode ?? '',
         },
       );
 
@@ -207,10 +211,12 @@ class AuthService extends ChangeNotifier {
     } on DioException catch (e) {
       _isLoading = false;
       notifyListeners();
-      if (e.response?.statusCode == 400) {
+      final code = e.response?.statusCode;
+      if (code == 400 || code == 403) {
+        final body = e.response?.data;
         return {
           'success': false,
-          'message': e.response?.data['message'] ?? 'Registration failed'
+          'message': (body is Map ? body['message'] : null) ?? 'Registration failed'
         };
       }
       return {'success': false, 'message': 'Cannot connect to server'};

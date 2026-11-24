@@ -17,8 +17,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
+  final _adminCodeController = TextEditingController();
   bool _obscurePassword = true;
   bool _obscureConfirm = true;
+  bool _obscureAdminCode = true;
   String _selectedRole = 'User';
   String? _errorMessage;
   bool _registered = false;
@@ -31,6 +33,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     _emailController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
+    _adminCodeController.dispose();
     super.dispose();
   }
 
@@ -44,6 +47,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       _emailController.text.trim(),
       _passwordController.text,
       _selectedRole,
+      adminCode: _selectedRole == 'Admin' ? _adminCodeController.text : null,
     );
 
     if (!mounted) return;
@@ -309,10 +313,41 @@ class _RegisterScreenState extends State<RegisterScreen> {
                               ]),
                             ),
                           ],
-                          onChanged: (value) => setState(() => _selectedRole = value!),
+                          onChanged: (value) => setState(() {
+                            _selectedRole = value!;
+                            if (_selectedRole != 'Admin') _adminCodeController.clear();
+                          }),
                         ),
                       ),
                     ),
+
+                    // Only for "Administrator": the server checks this code.
+                    if (_selectedRole == 'Admin') ...[
+                      const SizedBox(height: 16),
+                      TextFormField(
+                        controller: _adminCodeController,
+                        obscureText: _obscureAdminCode,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        decoration: InputDecoration(
+                          labelText: 'Admin access code',
+                          prefixIcon: const Icon(Icons.vpn_key_outlined),
+                          suffixIcon: IconButton(
+                            icon: Icon(_obscureAdminCode ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                            onPressed: () => setState(() => _obscureAdminCode = !_obscureAdminCode),
+                          ),
+                          filled: true,
+                          fillColor: Colors.white,
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: Colors.grey[300]!)),
+                          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: Colors.grey[300]!)),
+                        ),
+                        validator: (value) {
+                          if (_selectedRole != 'Admin') return null;
+                          if (value == null || value.trim().isEmpty) return 'Please enter the admin access code';
+                          return null;
+                        },
+                      ),
+                    ],
                     const SizedBox(height: 24),
 
                     authService.isLoading
