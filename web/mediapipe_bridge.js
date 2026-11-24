@@ -205,7 +205,7 @@ window.hamkalaamMediaPipe = (function () {
     endGapMs: 700,      // no hand this long = the word is finished
     maxMs: 3500,        // force-cut a very long segment
     minMs: 400,         // ignore shorter segments (hand just passing by)
-    minHandFrames: 8,   // ignore segments with fewer hand frames
+    minHandFrames: 5,   // ignore segments with fewer hand frames
     preRollMs: 300,     // keep a little time before the first hand frame
     postRollMs: 300,    // ... and after the last one
   };
