@@ -159,13 +159,29 @@ class AuthService extends ChangeNotifier {
         return {'success': false, 'message': 'Invalid email or password'};
       } else if (e.response?.statusCode == 403) {
         final data = e.response?.data;
+        if (data is Map && data['verification_required'] == true) {
+          return {
+            'success': false,
+            'message': 'Please verify your email first',
+            'verification_required': true,
+            if (data['email'] != null) 'email': data['email'].toString(),
+          };
+        }
+        // e.g. a deactivated account: show the server's own words
         return {
           'success': false,
-          'message': 'Please verify your email first',
-          if (data is Map && data['verification_required'] == true)
-            'verification_required': true,
-          if (data is Map && data['email'] != null)
-            'email': data['email'].toString(),
+          'message': (data is Map && data['message'] != null)
+              ? data['message'].toString()
+              : 'Please verify your email first',
+        };
+      } else if (e.response?.statusCode == 429) {
+        // too many tries: the server says how long to wait
+        final data = e.response?.data;
+        return {
+          'success': false,
+          'message': (data is Map && data['message'] != null)
+              ? data['message'].toString()
+              : 'Too many tries. Please wait and try again.',
         };
       }
       return {'success': false, 'message': 'Cannot connect to server'};
@@ -212,7 +228,7 @@ class AuthService extends ChangeNotifier {
       _isLoading = false;
       notifyListeners();
       final code = e.response?.statusCode;
-      if (code == 400 || code == 403) {
+      if (code == 400 || code == 403 || code == 429) {
         final body = e.response?.data;
         return {
           'success': false,
