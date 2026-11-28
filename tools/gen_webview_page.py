@@ -48,6 +48,33 @@ window.hkWindow = function(on){
     else post({type:'window', data: JSON.parse(mp.stopWindow())});
   } catch(e){ post({type:'window', data:null}); }
 };
+// ---- offline analysis of a recorded video (admin dataset capture) ----
+// The app sends the video in base64 pieces, then hkAnalyseRun() analyses it
+// with mp.analyseVideo() and posts {type:'analysis', data:{...}} back.
+let anParts = [];
+window.hkAnalyseBegin = function(){ anParts = []; return true; };
+window.hkAnalyseChunk = function(b64){
+  const s = atob(b64);
+  const a = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
+  anParts.push(a);
+  return true;
+};
+window.hkAnalyseRun = async function(mime, rate){
+  const t0 = performance.now();
+  let url = null;
+  try {
+    url = URL.createObjectURL(new Blob(anParts, {type: mime || 'video/mp4'}));
+    anParts = [];
+    const r = await mp.analyseVideo(url, {rate: rate, aspectRef: 1.5});
+    r.pageMs = Math.round(performance.now() - t0);
+    post({type:'analysis', data: r});
+  } catch(e){
+    post({type:'analysis', data: {ok: false, error: String(e)}});
+  } finally {
+    if (url) URL.revokeObjectURL(url);
+  }
+};
 function startPump(){
   if (pump) return;
   pump = setInterval(function(){

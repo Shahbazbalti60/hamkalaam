@@ -509,11 +509,307 @@ window.hamkalaamMediaPipe = (function () {
     return lightValue;
   }
 
+  // ---- offline analysis of a recorded video (admin dataset capture) --------
+  // Runs the SAME hand detector (handLandmarker, settings above) on every
+  // frame of a recorded video file and cuts the sign with the SAME rules.
+  // The packing, segmenter and resample below are a SEPARATE COPY of the live
+  // code above (same numbers, same logic) so the live code stays untouched.
+  // Keep them identical: tools/test_analysis_copy.html checks this.
+  const AN_SEG = {
+    startHandMs: 120,
+    endGapMs: 700,
+    maxMs: 3500,
+    minMs: 400,
+    minHandFrames: 5,
+    preRollMs: 300,
+    postRollMs: 300,
+  };
+  let anLastTs = 0; // detector timestamps must always increase
+
+  function anRound5(v) {
+    return Math.round(v * 100000) / 100000;
+  }
+
+  // Copy of the live packing: 2 hands x 21 points x 3 = 126, zeros when absent.
+  function anPack(result, vw, vh, ref) {
+    const flat = [];
+    const kx = (ref > 0 && vw > 0 && vh > 0) ? (vw / vh) / ref : 1;
+    for (let h = 0; h < 2; h++) {
+      const hand = result.landmarks && result.landmarks[h];
+      for (let p = 0; p < 21; p++) {
+        const point = hand && hand[p];
+        if (point && kx !== 1) {
+          flat.push(0.5 + (point.x - 0.5) * kx);
+          flat.push(point.y);
+          flat.push(point.z * kx);
+        } else {
+          flat.push(point ? point.x : 0);
+          flat.push(point ? point.y : 0);
+          flat.push(point ? point.z : 0);
+        }
+      }
+    }
+    return flat;
+  }
+
+  // Copy of resample(): `target` frames evenly spaced in time, nearest real frame.
+  function anResample(buf, target) {
+    const n = buf.length;
+    if (n === 0) return [];
+    const t0 = buf[0].t;
+    const t1 = buf[n - 1].t;
+    const out = [];
+    let j = 0;
+    for (let i = 0; i < target; i++) {
+      const want = target === 1 ? t0 : t0 + ((t1 - t0) * i) / (target - 1);
+      while (j < n - 1 && Math.abs(buf[j + 1].t - want) <= Math.abs(buf[j].t - want)) {
+        j++;
+      }
+      out.push(buf[j]);
+    }
+    return out;
+  }
+
+  // Copy of the live segmenter (processFrame / finishSegment), with its own
+  // state. flush() also finishes a sign that is still open at the end.
+  function anMakeSegmenter() {
+    let ring = [];
+    let segState = "idle";
+    let handRunStart = null;
+    let segFrames = [];
+    let lastHandT = 0;
+    const segs = [];
+    let discarded = 0;
+
+    function finishSegment(reason) {
+      const keepUntil = lastHandT + AN_SEG.postRollMs;
+      const trimmed = segFrames.filter((f) => f.t <= keepUntil);
+      segFrames = [];
+      segState = "idle";
+      handRunStart = null;
+      const handFrames = trimmed.filter((f) => f.hand).length;
+      const dur = trimmed.length ? trimmed[trimmed.length - 1].t - trimmed[0].t : 0;
+      if (handFrames < AN_SEG.minHandFrames || dur < AN_SEG.minMs) {
+        discarded++;
+        return;
+      }
+      const picked = anResample(trimmed, WINDOW_FRAMES);
+      segs.push({
+        frames: picked.map((f) => f.flat.map(anRound5)),
+        handFrames: picked.filter((f) => f.hand).length,
+        rawCount: trimmed.length,
+        durationMs: Math.round(dur),
+        // extra facts for the dataset (not used by the live code)
+        rawHandFrames: handFrames,
+        startT: trimmed[0].t,
+        endT: trimmed[trimmed.length - 1].t,
+        cutAtLimit: reason === "max",
+      });
+    }
+
+    function processFrame(t, flat, hasHand) {
+      const frame = { t: t, flat: flat, hand: hasHand };
+      if (segState === "idle") {
+        ring.push(frame);
+        while (ring.length && t - ring[0].t > AN_SEG.preRollMs + AN_SEG.startHandMs + 200) {
+          ring.shift();
+        }
+        if (hasHand) {
+          if (handRunStart === null) handRunStart = t;
+          if (t - handRunStart >= AN_SEG.startHandMs) {
+            segState = "signing";
+            segFrames = ring.filter((f) => f.t >= handRunStart - AN_SEG.preRollMs);
+            lastHandT = t;
+            ring = [];
+          }
+        } else {
+          handRunStart = null;
+        }
+      } else {
+        segFrames.push(frame);
+        if (hasHand) lastHandT = t;
+        if (t - lastHandT >= AN_SEG.endGapMs) {
+          finishSegment("gap");
+        } else if (t - segFrames[0].t >= AN_SEG.maxMs) {
+          finishSegment("max");
+        }
+      }
+    }
+
+    function flush() {
+      if (segState === "signing") finishSegment("end");
+    }
+
+    return { processFrame, flush, segments: () => segs, discarded: () => discarded };
+  }
+
+  // Cuts a list of frames {t, flat, hand} like the live segmenter would.
+  // Returns {segments, discarded}; the last open sign is finished at the end.
+  function anSegment(frames) {
+    const seg = anMakeSegmenter();
+    for (const f of frames) seg.processFrame(f.t, f.flat, f.hand);
+    seg.flush();
+    return { segments: seg.segments(), discarded: seg.discarded() };
+  }
+
+  function anWait(el, name, ms) {
+    return new Promise((resolve) => {
+      let done = false;
+      const on = () => finish(true);
+      const finish = (ok) => {
+        if (!done) { done = true; el.removeEventListener(name, on); resolve(ok); }
+      };
+      el.addEventListener(name, on);
+      setTimeout(() => finish(false), ms);
+    });
+  }
+
+  // Analyses a recorded video (url = blob URL). The video is played at
+  // `rate` (default 0.25 = four times slower) and the detector runs on every
+  // decoded frame (requestVideoFrameCallback). The browser applies the file's
+  // rotation flag itself, so the picture is upright.
+  // Returns an object (see the end of this function); never throws.
+  async function analyseVideo(url, opts) {
+    opts = opts || {};
+    const rate = opts.rate > 0 ? opts.rate : 0.25;
+    const ref = opts.aspectRef != null ? Number(opts.aspectRef) : aspectRef;
+    const started = performance.now();
+    let v = null;
+    try {
+      if (!handLandmarker) await init();
+      v = document.createElement("video");
+      v.muted = true;
+      v.playsInline = true;
+      v.preload = "auto";
+      // kept on screen (tiny) so the WebView keeps decoding frames
+      v.style.cssText = "position:fixed;left:0;top:0;width:4px;height:4px;opacity:0.01";
+      document.body.appendChild(v);
+      const loaded = anWait(v, "loadeddata", 15000);
+      v.src = url;
+      if (!(await loaded)) return { ok: false, error: "the video could not be opened" };
+      if (!("requestVideoFrameCallback" in v)) {
+        return { ok: false, error: "requestVideoFrameCallback is not supported here" };
+      }
+      const vw = v.videoWidth, vh = v.videoHeight;
+      const kx = (ref > 0 && vw > 0 && vh > 0) ? (vw / vh) / ref : 1;
+      const canvas = document.createElement("canvas");
+      canvas.width = 32;
+      canvas.height = 24;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+      const frames = [];
+      const lights = [];
+      let lastPresented = null;
+      let dropped = 0;
+      let errors = 0;
+      const tsBase = Math.max(performance.now(), anLastTs + 2000);
+
+      let playing = false;
+      await new Promise(async (resolve) => {
+        let finished = false;
+        const finish = () => { if (!finished) { finished = true; resolve(); } };
+        const onFrame = (now, meta) => {
+          if (finished) return;
+          if (lastPresented !== null && meta.presentedFrames > lastPresented + 1) {
+            dropped += meta.presentedFrames - lastPresented - 1;
+          }
+          lastPresented = meta.presentedFrames;
+          const tMs = meta.mediaTime * 1000;
+          if (!frames.length || tMs > frames[frames.length - 1].t) {
+            try {
+              const ts = tsBase + tMs;
+              const result = handLandmarker.detectForVideo(v, ts);
+              anLastTs = ts;
+              const count = result.landmarks ? result.landmarks.length : 0;
+              frames.push({ t: tMs, flat: anPack(result, vw, vh, ref), hand: count > 0, hands: count });
+            } catch (e) {
+              errors++;
+            }
+            try {
+              ctx.drawImage(v, 0, 0, 32, 24);
+              const d = ctx.getImageData(0, 0, 32, 24).data;
+              let sum = 0;
+              for (let i = 0; i < d.length; i += 4) {
+                sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+              }
+              lights.push(sum / (d.length / 4));
+            } catch (e) {
+              /* light is optional */
+            }
+          }
+          if (playing && !v.ended) v.requestVideoFrameCallback(onFrame);
+        };
+        // Frame 0 is already on screen after loading and gets no callback
+        // while playing. Seeking to 0 presents it again, so it is analysed
+        // first. (It matters: the detector tracks a hand it found on an
+        // earlier frame, so a missed first frame can lose a whole sign start.)
+        const firstDone = new Promise((res) => {
+          let got = false;
+          v.requestVideoFrameCallback((now, meta) => { got = true; onFrame(now, meta); res(true); });
+          setTimeout(() => { if (!got) res(false); }, 1500);
+        });
+        v.currentTime = 0;
+        await firstDone;
+        v.addEventListener("ended", () => setTimeout(finish, 300));
+        const limit = (isFinite(v.duration) ? v.duration : 30) * 1000 / rate + 20000;
+        setTimeout(finish, limit);
+        v.playbackRate = rate;
+        playing = true;
+        v.requestVideoFrameCallback(onFrame);
+        v.play().catch(() => finish());
+      });
+
+      const cut = anSegment(frames);
+      let best = null;
+      for (const s of cut.segments) if (!best || s.rawHandFrames > best.rawHandFrames) best = s;
+      const n = frames.length;
+      const span = n > 1 ? frames[n - 1].t - frames[0].t : 0;
+      const lightAvg = lights.length ? lights.reduce((a, b) => a + b, 0) / lights.length : null;
+      return {
+        ok: true,
+        analysisMs: Math.round(performance.now() - started),
+        rate: rate,
+        delegate: null, // GPU/CPU is only known inside init(), which is not changed
+        videoWidth: vw,
+        videoHeight: vh,
+        aspectRef: ref,
+        kx: kx,
+        durationMs: isFinite(v.duration) ? Math.round(v.duration * 1000) : Math.round(span),
+        frameCount: n,
+        dropped: dropped,
+        errors: errors,
+        fps: span > 0 ? (n - 1) * 1000 / span : null,
+        light: lights.length
+          ? { avg: lightAvg, min: Math.min.apply(null, lights), max: Math.max.apply(null, lights) }
+          : null,
+        handFrames: frames.filter((f) => f.hand).length,
+        twoHandFrames: frames.filter((f) => f.hands >= 2).length,
+        segments: cut.segments.map((s) => ({
+          startT: s.startT, endT: s.endT, durationMs: s.durationMs, rawCount: s.rawCount,
+          rawHandFrames: s.rawHandFrames, handFrames: s.handFrames, cutAtLimit: s.cutAtLimit,
+        })),
+        discarded: cut.discarded,
+        best: best,
+        frames: frames.map((f) => ({ t: Math.round(f.t * 10) / 10, h: f.hands, f: f.flat.map(anRound5) })),
+      };
+    } catch (e) {
+      return { ok: false, error: String((e && e.message) || e) };
+    } finally {
+      if (v) {
+        try { v.pause(); v.removeAttribute("src"); v.load(); v.remove(); } catch (e) { /* ignore */ }
+      }
+    }
+  }
+
   return {
     init, setAspectRef, startDetection, stopDetection, getLatestResult, getLatestFace,
     startWindow, stopWindow,
     startContinuous, stopContinuous, popSegment, getSegmentStatus,
     startLightMeter, stopLightMeter, getBrightness,
+    analyseVideo,
+    _anSegmentForTest: anSegment,
+    _anResampleForTest: anResample,
+    _anPackForTest: anPack,
     _resampleForTest: resample,
     _processFrameForTest: processFrame,
   };

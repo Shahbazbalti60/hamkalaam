@@ -27,6 +27,8 @@ class CameraHelper {
   /// (e.g. the person left the screen while it was still retrying).
   static Future<CameraController?> openFrontCamera({
     ResolutionPreset preset = ResolutionPreset.medium,
+    ImageFormatGroup? imageFormatGroup, // null = plugin default (unchanged)
+    int? fps, // e.g. 30; null = the camera's own choice (unchanged)
     int maxAttempts = 6,
     void Function(int attempt, int maxAttempts)? onAttempt,
     bool Function()? isCancelled,
@@ -65,6 +67,8 @@ class CameraHelper {
         selected,
         preset,
         enableAudio: false,
+        imageFormatGroup: imageFormatGroup,
+        fps: fps,
       );
 
       try {

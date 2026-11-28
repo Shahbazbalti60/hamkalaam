@@ -1,4 +1,4 @@
-import 'dart:typed_data';
+import 'dart:convert';
 import '../config/app_config.dart';
 import 'api_client.dart';
 import 'package:dio/dio.dart';
@@ -100,20 +100,21 @@ class DatasetService {
     return {'success': false, 'message': 'Something went wrong'};
   }
 
-  /// POST /api/dataset/word/{id}/sample  (multipart upload of ONE video)
-  /// Returns {'success': true, 'sample_count': int} or
+  /// POST /api/dataset/word/{id}/sample  - uploads ONLY the landmark JSON of
+  /// one take (every frame + the chosen 60-frame sign). No video is ever sent.
+  /// Returns {'success': true, 'sample_count', 'sample_id', 'flags', ...} or
   /// {'success': false, 'message': String}.
-  Future<Map<String, dynamic>> uploadSample({
+  Future<Map<String, dynamic>> uploadLandmarks({
     required String token,
     required int wordId,
-    required Uint8List bytes,
-    required String filename,
+    required String landmarksJson,
     double? durationSeconds,
     double? lightingLevel,
   }) async {
     try {
       final form = FormData.fromMap({
-        'video': MultipartFile.fromBytes(bytes, filename: filename),
+        'landmarks': MultipartFile.fromBytes(utf8.encode(landmarksJson),
+            filename: 'take.json'),
         if (durationSeconds != null)
           'duration_seconds': durationSeconds.toStringAsFixed(2),
         if (lightingLevel != null)
@@ -125,9 +126,22 @@ class DatasetService {
         options: _authHeader(token),
       );
       if (response.statusCode == 201) {
+        final d = response.data;
+        int? i(Object? v) => (v as num?)?.toInt();
+        double? f(Object? v) => (v as num?)?.toDouble();
         return {
           'success': true,
-          'sample_count': (response.data['sample_count'] as num?)?.toInt() ?? 0,
+          'sample_count': i(d['sample_count']) ?? 0,
+          'sample_id': i(d['sample_id']),
+          'flags': ((d['flags'] as List?) ?? const []).map((e) => '$e').toList(),
+          'frame_count': i(d['frame_count']),
+          'hand_frames': i(d['hand_frames']),
+          'sign_ms': i(d['sign_ms']),
+          'sign_frames': i(d['sign_frames']),
+          'fps': f(d['fps']),
+          'dropped_frames': i(d['dropped_frames']),
+          'duration_seconds': f(d['duration_seconds']),
+          'lighting_level': f(d['lighting_level']),
         };
       }
     } on DioException catch (e) {
