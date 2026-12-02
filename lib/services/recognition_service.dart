@@ -1,3 +1,4 @@
+import 'dart:async';
 import '../config/app_config.dart';
 import 'api_client.dart';
 import 'package:dio/dio.dart';
@@ -10,6 +11,8 @@ import 'package:dio/dio.dart';
 /// - generate:         Urdu sentence (rule-based dummy until Day 4).
 class RecognitionService {
   final Dio _dio = ApiClient.create();
+
+  static const Duration faceRequestTimeout = Duration(seconds: 2); // only /expression-image
 
   static String get baseUrl => '${AppConfig.apiHost}/api/recognition';
 
@@ -102,11 +105,14 @@ class RecognitionService {
     // 1. The picture-based expression CNN (FER+). If the server does not have
     //    it (404 / 503), fall back to the landmark model below.
     if (crops != null && crops.isNotEmpty) {
+      final cancel = CancelToken();
+      final timer = Timer(faceRequestTimeout, () => cancel.cancel('face request timeout'));
       try {
         final response = await _dio.post(
           '$baseUrl/expression-image',
           data: {'faces': crops},
           options: _authHeader(token),
+          cancelToken: cancel,
         );
         if (response.statusCode == 200 && response.data is Map) {
           return {
@@ -116,8 +122,14 @@ class RecognitionService {
                     .map((e) => Map<String, dynamic>.from(e))),
           };
         }
-      } on DioException catch (_) {
-        // fall through to the landmark model
+      } on DioException catch (e) {
+        if (e.type == DioExceptionType.cancel) {
+          // Too slow: skip this picture. No fallback request.
+          return {'success': false, 'skipped': true};
+        }
+        // other errors: fall through to the landmark model (as now)
+      } finally {
+        timer.cancel();
       }
     }
 

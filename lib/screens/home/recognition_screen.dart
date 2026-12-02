@@ -49,13 +49,22 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
   bool _finishing = false; // building / speaking the sentence
   bool _ticking = false;
   Timer? _tickTimer;
+  Timer? _faceTimer; // face check timer (runs only while listening)
   String _expressionLabel = 'Neutral';
 
   // --- facial expression (SRDS FR-20 to FR-22) ---
   static const int _exprEveryMs = 450; // the face is classified about twice a second
+  static const bool _faceOwnTimer = true; // false = old behaviour (face check inside _tick)
+  static const int _faceCheckEveryMs = 150; // how often the timer looks; a send still waits _exprEveryMs
   final List<String> _exprVotes = []; // labels seen while the person signs
   final List<MapEntry<String, double>> _recentExpr = []; // last few results (smoothing)
   static const double _minVoteConfidence = 0.6; // weaker guesses never count as votes
+  // --- badge smoothing (only the badge; sentence votes are separate) ---
+  static const bool _badgeFast = true; // false = old behaviour (last 5, equal weights)
+  static const int _badgeWindow = _badgeFast ? 3 : 5; // how many recent results
+  static const List<double> _badgeWeights = _badgeFast
+      ? [1.0, 0.7, 0.5] // newest first
+      : [1.0, 1.0, 1.0, 1.0, 1.0];
   bool _faceSeen = false;
   bool _faceModelReady = true; // false until the server has a trained face model
   bool _exprBusy = false;
@@ -325,6 +334,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
   @override
   void dispose() {
     _tickTimer?.cancel();
+    _faceTimer?.cancel();
     _handSub?.cancel();
     _playerSub?.cancel();
     _cameraController?.dispose();
@@ -396,11 +406,17 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
     _tickTimer?.cancel();
     _tickTimer =
         Timer.periodic(const Duration(milliseconds: 150), (_) => _tick());
+    _faceTimer?.cancel();
+    _faceTimer = _faceOwnTimer
+        ? Timer.periodic(const Duration(milliseconds: _faceCheckEveryMs), (_) => _faceTick())
+        : null;
   }
 
   void _stopListening({required bool keepResult}) {
     _tickTimer?.cancel();
     _tickTimer = null;
+    _faceTimer?.cancel();
+    _faceTimer = null;
     _mediaPipeService.stopContinuous();
     // On the phone the camera picture IS the detector, so it stays running.
     if (kIsWeb) _mediaPipeService.stopDetection();
@@ -436,7 +452,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
         setState(() => _signingNow = status.isSigning);
       }
 
-      _maybePollExpression(); // keeps the expression badge up to date
+      if (!_faceOwnTimer) _maybePollExpression(); // old path; else the face timer does it
 
       // 1) A finished word is waiting -> classify it.
       if (status.queued > 0) {
@@ -483,6 +499,16 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
     unawaited(_pollExpression());
   }
 
+  /// Face timer: stops itself if the screen is gone or listening has ended.
+  void _faceTick() {
+    if (!mounted || !_listening) {
+      _faceTimer?.cancel();
+      _faceTimer = null;
+      return;
+    }
+    _maybePollExpression();
+  }
+
   Future<void> _pollExpression() async {
     final token = _token;
     if (token == null || !_listening) return;
@@ -503,10 +529,10 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
         final first = (result['results'] as List).first as Map<String, dynamic>;
         final label = first['label'] as String;
         final confidence = (first['confidence'] as num).toDouble();
-        // The badge shows a smoothed value (last 5 results), so it does
-        // not flicker between expressions from frame to frame.
+        // The badge shows a smoothed value (last _badgeWindow results, newer
+        // ones count more), so it does not flicker from frame to frame.
         _recentExpr.add(MapEntry(label, confidence));
-        if (_recentExpr.length > 5) _recentExpr.removeAt(0);
+        while (_recentExpr.length > _badgeWindow) _recentExpr.removeAt(0);
         final shown = _smoothedExpression();
         setState(() {
           _faceSeen = true;
@@ -521,16 +547,23 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
       } else if (result['model_ready'] == false) {
         setState(() => _faceModelReady = false);
       }
+    } catch (_) {
+      // a bad or failed answer: skip this picture, keep the old badge
     } finally {
       _exprBusy = false;
     }
   }
 
-  /// Label with the highest total confidence over the last few results.
+  /// Label with the highest weighted confidence over the last few results.
+  /// The newest result gets _badgeWeights[0], the one before [1], and so on.
   String _smoothedExpression() {
     final totals = <String, double>{};
-    for (final e in _recentExpr) {
-      totals[e.key] = (totals[e.key] ?? 0) + e.value;
+    final n = _recentExpr.length;
+    for (var i = 0; i < n; i++) {
+      final e = _recentExpr[i];
+      final age = n - 1 - i; // 0 = newest
+      final w = age < _badgeWeights.length ? _badgeWeights[age] : 1.0;
+      totals[e.key] = (totals[e.key] ?? 0) + e.value * w;
     }
     var best = 'Neutral';
     var bestTotal = -1.0;
