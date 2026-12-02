@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../services/auth_service.dart';
 import '../../services/dataset_service.dart';
+import '../../widgets/menu_card.dart';
 import '../auth/login_screen.dart';
 import '../admin/admin_user_management_screen.dart';
 import '../admin/admin_dataset_screen.dart';
@@ -154,7 +155,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('Dataset Overview', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF1F3864))),
+                  const Text('Dataset Overview', style: kHomeSectionTitleStyle),
                   if (_isLoadingStats)
                     const SizedBox(
                       width: 16,
@@ -163,7 +164,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                     ),
                 ],
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: kHomeSectionTitleGap),
 
               Row(
                 children: [
@@ -177,10 +178,10 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
 
               const SizedBox(height: 24),
 
-              const Text('Admin Actions', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF1F3864))),
-              const SizedBox(height: 14),
+              const Text('Admin Actions', style: kHomeSectionTitleStyle),
+              const SizedBox(height: kHomeSectionTitleGap),
 
-              _AdminActionCard(
+              MenuCard(
                 icon: Icons.video_camera_back_outlined,
                 title: 'Dataset Management',
                 subtitle: 'Capture PSL gesture videos, add words, manage samples',
@@ -195,9 +196,9 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                 },
               ),
 
-              const SizedBox(height: 12),
+              const SizedBox(height: kMenuCardGap),
 
-              _AdminActionCard(
+              MenuCard(
                 icon: Icons.people_outline,
                 title: 'User Management',
                 subtitle: 'View registered users, manage roles and accounts',
@@ -207,26 +208,9 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                 },
               ),
 
-              const SizedBox(height: 12),
+              const SizedBox(height: kMenuCardGap),
 
-              _AdminActionCard(
-                icon: Icons.person_outline,
-                title: 'My Profile',
-                subtitle: 'Manage your account and preferences',
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const ProfileScreen()),
-                  );
-                },
-              ),
-
-              const SizedBox(height: 12),
-
-
-              const SizedBox(height: 12),
-
-              _AdminActionCard(
+              MenuCard(
                 icon: Icons.model_training,
                 title: 'Model Management',
                 subtitle: 'See the recognition model, its test results, and reload it',
@@ -238,9 +222,9 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                 },
               ),
 
-              const SizedBox(height: 12),
+              const SizedBox(height: kMenuCardGap),
 
-              _AdminActionCard(
+              MenuCard(
                 icon: Icons.analytics_outlined,
                 title: 'System Statistics',
                 subtitle: 'View usage, daily activity, popular words, and system health',
@@ -252,9 +236,9 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                 },
               ),
 
-              const SizedBox(height: 12),
+              const SizedBox(height: kMenuCardGap),
 
-              _AdminActionCard(
+              MenuCard(
                 icon: Icons.fact_check_outlined,
                 title: 'Live Accuracy Test',
                 subtitle: 'Sign each word 3-5 times and measure real live accuracy (test only)',
@@ -262,6 +246,20 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                   Navigator.push(
                     context,
                     MaterialPageRoute(builder: (_) => const AdminLiveTestScreen()),
+                  );
+                },
+              ),
+
+              const SizedBox(height: kMenuCardGap),
+
+              MenuCard(
+                icon: Icons.person_outline,
+                title: 'My Profile',
+                subtitle: 'Manage your account and preferences',
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const ProfileScreen()),
                   );
                 },
               ),
@@ -300,57 +298,6 @@ class _StatCard extends StatelessWidget {
           const SizedBox(height: 4),
           Text(label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11, color: Colors.grey)),
         ],
-      ),
-    );
-  }
-}
-
-class _AdminActionCard extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-
-  const _AdminActionCard({required this.icon, required this.title, required this.subtitle, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Colors.grey[200]!),
-          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 8, offset: const Offset(0, 2))],
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 48,
-              height: 48,
-              decoration: BoxDecoration(
-                color: const Color(0xFF1F3864).withOpacity(0.08),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(icon, color: const Color(0xFF1F3864), size: 26),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Color(0xFF1F3864))),
-                  const SizedBox(height: 3),
-                  Text(subtitle, style: const TextStyle(fontSize: 12, color: Colors.grey)),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            const Icon(Icons.chevron_right, color: Colors.grey, size: 20),
-          ],
-        ),
       ),
     );
   }

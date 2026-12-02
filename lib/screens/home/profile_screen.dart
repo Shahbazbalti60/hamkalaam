@@ -32,6 +32,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
     'Standard': 'Standard Urdu',
     'Punjabi': 'Punjabi-accented Urdu',
   };
+  static const Set<String> _dialectComingSoon = {'Punjabi'}; // not available yet
+  // Shorter text used only inside the dropdown (the view row keeps the full text).
+  static const Map<String, String> _dialectDropdownLabels = {
+    'Punjabi': 'Punjabi (coming soon)',
+  };
+
+  /// Text shown for a dialect value, with "(coming soon)" where needed.
+  String _dialectText(String value) {
+    final label = _dialectLabels[value] ?? value;
+    return _dialectComingSoon.contains(value) ? '$label (coming soon)' : label;
+  }
 
   @override
   void initState() {
@@ -404,36 +415,58 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           : 'User (Deaf Individual)',
                     ),
 
-                    const SizedBox(height: 16),
-
-                    // Urdu voice dialect (FR-07)
-                    _isEditing
-                        ? DropdownButtonFormField<String>(
-                            initialValue: _dialectEdit,
-                            decoration: InputDecoration(
-                              labelText: 'Urdu dialect',
-                              helperText:
-                                  'Saved with your profile. Dialect voices are not available yet.',
-                              helperMaxLines: 2,
-                              prefixIcon: const Icon(Icons.record_voice_over_outlined),
-                              filled: true,
-                              fillColor: Colors.grey[50],
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
+                    // Urdu voice dialect (FR-07) - users only; admins never hear the voice setting
+                    if (!authService.isAdmin) ...[
+                      const SizedBox(height: 16),
+                      _isEditing
+                          ? DropdownButtonFormField<String>(
+                              // empty value: show an empty field (no matching item, no crash)
+                              initialValue: _dialectEdit.isEmpty ? null : _dialectEdit,
+                              isExpanded: true, // use the field width, not the widest item
+                              decoration: InputDecoration(
+                                labelText: 'Urdu dialect',
+                                helperText: 'Voice currently uses Standard Urdu.',
+                                helperMaxLines: 2,
+                                prefixIcon: const Icon(Icons.record_voice_over_outlined),
+                                filled: true,
+                                fillColor: Colors.grey[50],
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
                               ),
+                              items: [
+                                for (final key in _dialectLabels.keys)
+                                  DropdownMenuItem(
+                                    value: key,
+                                    enabled: !_dialectComingSoon.contains(key),
+                                    child: Text(
+                                      _dialectDropdownLabels[key] ?? _dialectText(key),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: _dialectComingSoon.contains(key)
+                                          ? const TextStyle(color: Colors.grey)
+                                          : null,
+                                    ),
+                                  ),
+                                // a saved value the app does not know: shown, never lost
+                                if (_dialectEdit.isNotEmpty &&
+                                    !_dialectLabels.containsKey(_dialectEdit))
+                                  DropdownMenuItem(
+                                    value: _dialectEdit,
+                                    enabled: false,
+                                    child: Text(_dialectEdit,
+                                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                                  ),
+                              ],
+                              onChanged: (v) =>
+                                  setState(() => _dialectEdit = v ?? _dialectEdit),
+                            )
+                          : _InfoRow(
+                              icon: Icons.record_voice_over_outlined,
+                              label: 'Urdu dialect',
+                              value: _dialectText(_dialect),
                             ),
-                            items: _dialectLabels.entries
-                                .map((e) => DropdownMenuItem(
-                                    value: e.key, child: Text(e.value)))
-                                .toList(),
-                            onChanged: (v) =>
-                                setState(() => _dialectEdit = v ?? _dialectEdit),
-                          )
-                        : _InfoRow(
-                            icon: Icons.record_voice_over_outlined,
-                            label: 'Urdu dialect',
-                            value: _dialectLabels[_dialect] ?? _dialect,
-                          ),
+                    ],
 
                     if (_isEditing) ...[
                       const SizedBox(height: 20),
@@ -453,6 +486,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
                                   // Dialect (FR-07): saved only when it changed.
                                   if (result['success'] == true &&
+                                      !authService.isAdmin &&
                                       _dialectEdit != _dialect) {
                                     final token = authService.accessToken;
                                     final d = token == null
@@ -511,6 +545,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(color: Colors.grey[200]!),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.04),
+                    blurRadius: 8,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,

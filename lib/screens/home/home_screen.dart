@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../services/auth_service.dart';
+import '../../widgets/menu_card.dart';
 import '../auth/login_screen.dart';
 import 'profile_screen.dart';
 import 'session_history_screen.dart';
@@ -101,14 +102,11 @@ class HomeScreen extends StatelessWidget {
 
             const SizedBox(height: 28),
 
-            const Text(
-              'Features',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF1F3864)),
-            ),
-            const SizedBox(height: 16),
+            const Text('Features', style: kHomeSectionTitleStyle),
+            const SizedBox(height: kHomeSectionTitleGap),
 
             // PSL Recognition card
-            _FeatureCard(
+            MenuCard(
               icon: Icons.sign_language,
               title: 'PSL Recognition',
               subtitle: 'Real-time Pakistan Sign Language recognition',
@@ -118,10 +116,9 @@ class HomeScreen extends StatelessWidget {
               },
             ),
 
-            const SizedBox(height: 12),
+            const SizedBox(height: kMenuCardGap),
 
-            const SizedBox(height: 12),
-            _FeatureCard(
+            MenuCard(
               icon: Icons.history,
               title: 'Session History',
               subtitle: 'View your past signing sessions and generated sentences',
@@ -131,9 +128,9 @@ class HomeScreen extends StatelessWidget {
               },
             ),
 
-            const SizedBox(height: 12),
+            const SizedBox(height: kMenuCardGap),
 
-            _FeatureCard(
+            MenuCard(
               icon: Icons.person_outline,
               title: 'My Profile',
               subtitle: 'Manage your account and preferences',
@@ -145,63 +142,6 @@ class HomeScreen extends StatelessWidget {
               },
             ),
 
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _FeatureCard extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-
-  const _FeatureCard({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Colors.grey[200]!),
-          boxShadow: [
-            BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 8, offset: const Offset(0, 2)),
-          ],
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 48,
-              height: 48,
-              decoration: BoxDecoration(
-                color: const Color(0xFF1F3864).withOpacity(0.08),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(icon, color: const Color(0xFF1F3864), size: 26),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Color(0xFF1F3864))),
-                  const SizedBox(height: 3),
-                  Text(subtitle, style: const TextStyle(fontSize: 12, color: Colors.grey)),
-                ],
-              ),
-            ),
-            const Icon(Icons.chevron_right, color: Colors.grey, size: 20),
           ],
         ),
       ),
