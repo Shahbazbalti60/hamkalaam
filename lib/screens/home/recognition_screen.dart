@@ -107,7 +107,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
   StreamSubscription? _playerSub;
   bool _audioFailed = false; // last audio request failed -> show Retry
   Uint8List? _audioCache; // last spoken audio, so replay needs no network
-  String? _audioCacheFor;
+  String? _audioCacheFor; // "sentence|expression" the cached audio belongs to
 
   // --- History logging ---
   final SessionService _sessionService = SessionService();
@@ -793,9 +793,12 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
     if (sentence == null || _isSpeaking) return;
     final token = _token;
     if (token == null) return;
+    // The tone depends on the expression too, so it is part of the cache key.
+    final expression = _expressionLabel;
+    final cacheKey = '$sentence|$expression';
 
     // Replay from memory if we already have this sentence's audio.
-    if (_audioCache != null && _audioCacheFor == sentence) {
+    if (_audioCache != null && _audioCacheFor == cacheKey) {
       await _playBytes(_audioCache!);
       return;
     }
@@ -805,7 +808,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
       _audioFailed = false;
     });
     final result = await _audioService
-        .speak(token: token, text: sentence)
+        .speak(token: token, text: sentence, expression: expression)
         .timeout(
           const Duration(seconds: 8),
           onTimeout: () => <String, dynamic>{'success': false},
@@ -817,7 +820,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
       setState(() {
         _isSpeaking = false;
         _audioCache = bytes;
-        _audioCacheFor = sentence;
+        _audioCacheFor = cacheKey;
       });
       await _playBytes(bytes);
     } else {

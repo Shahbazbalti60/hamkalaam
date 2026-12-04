@@ -17,11 +17,15 @@ class AudioService {
   Future<Map<String, dynamic>> speak({
     required String token,
     required String text,
+    String? expression,
   }) async {
     try {
       final response = await _dio.post(
         '$baseUrl/speak',
-        data: {'text': text},
+        data: {
+          'text': text,
+          'expression': ?expression,
+        },
         options: Options(
           headers: {'Authorization': 'Bearer $token'},
           responseType: ResponseType.bytes,
