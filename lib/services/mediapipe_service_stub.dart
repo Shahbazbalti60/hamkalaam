@@ -2,9 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import 'detector_flags.dart';
 import 'hand_detection_result.dart';
 import 'face_reading.dart';
 import 'hand_window.dart';
@@ -16,6 +19,13 @@ import 'webview_page.dart';
 /// runs inside a WebView that is shown as the camera picture. This class
 /// has the same public methods as the web version, so the recognition
 /// screen does not care which one it is talking to.
+///
+/// With [kUseNativeDetector] (Android only) the same messages come from the
+/// native detector instead (NativeDetector.kt, channels "hamkalaam/detector"
+/// and "hamkalaam/detector_events"), and the camera picture is a native
+/// CameraX PreviewView. Every hk...() page call has a native method of the
+/// same name. If the native detector cannot load or start, this run of the
+/// app falls back to the WebView.
 class MediaPipeService {
   MediaPipeService();
 
@@ -55,7 +65,29 @@ class MediaPipeService {
   SegmentStatus _status = SegmentStatus.idle;
   final List<HandWindow> _segments = [];
 
+  // ---- native detector (kUseNativeDetector) ----
+  static const _methods = MethodChannel('hamkalaam/detector');
+  static const _eventChannel = EventChannel('hamkalaam/detector_events');
+  static bool _nativeGaveUp = false; // failed once in this app run -> WebView
+  bool _native = false; // the current build is the native detector
+  bool _nativeBuilt = false;
+  int _nativeId = 0; // a new preview view for every build
+  StreamSubscription<dynamic>? _events;
+  Future<bool>? _building; // one build (with its fallback) at a time
+
+  bool get _wantNative =>
+      kUseNativeDetector &&
+      !_nativeGaveUp &&
+      defaultTargetPlatform == TargetPlatform.android;
+
+  /// A detector has been built (WebView created, or native init asked for).
+  bool get _built => _native ? _nativeBuilt : _controller != null;
+
   Stream<HandDetectionResult> get results => _results.stream;
+
+  /// True only while the NATIVE detector is the one running (false with the
+  /// WebView, also after a fallback). For test logs (CP5).
+  bool get usingNativeDetector => _native && _nativeBuilt;
 
   /// True while the back camera is in use.
   bool get usingBackCamera => _facing == 'environment';
@@ -65,6 +97,15 @@ class MediaPipeService {
 
   /// The camera picture. Null until [init] has been called.
   Widget? get previewWidget {
+    if (_native) {
+      if (!_nativeBuilt) return null;
+      // CameraX PreviewView (DetectorPlugin.kt, "hamkalaam/preview")
+      return AndroidView(
+        key: ValueKey('hk-native-preview-$_nativeId'),
+        viewType: 'hamkalaam/preview',
+        creationParamsCodec: const StandardMessageCodec(),
+      );
+    }
     final c = _controller;
     return c == null ? null : WebViewWidget(key: ObjectKey(c), controller: c);
   }
@@ -76,8 +117,9 @@ class MediaPipeService {
   /// A detector that is already loaded is reused (after a quick check that
   /// it still answers); a failed or broken one is rebuilt.
   Future<bool> init() {
+    if (_building != null) return _building!; // a build (or its fallback) is running
     // already loaded: make sure the page still answers, otherwise build a new one
-    if (_ready && !_broken && _controller != null) {
+    if (_ready && !_broken && _built) {
       _clock
         ..reset()
         ..start();
@@ -93,14 +135,100 @@ class MediaPipeService {
       });
     }
     if (_readyC != null && !_readyC!.isCompleted) return _readyC!.future; // still loading
-    if (_controller != null) {
+    if (_built) {
       _log('last load failed or reported an error - rebuilding');
       _destroy();
     }
-    return _build();
+    final f = _build();
+    _building = f;
+    f.whenComplete(() {
+      if (identical(_building, f)) _building = null;
+    });
+    return f;
   }
 
-  Future<bool> _build() {
+  Future<bool> _build() async {
+    if (!_wantNative) return _buildWebView();
+    if (await _buildNative()) return true;
+    return _fallBack('loading');
+  }
+
+  /// The native detector failed: use the WebView for the rest of this run.
+  Future<bool> _fallBack(String what) {
+    _log('native detector failed ($what): ${_lastError ?? '?'} - using the WebView');
+    _nativeGaveUp = true;
+    final want = _wantRunning; // a startDetection() may be waiting on this init
+    _destroy();
+    _wantRunning = want;
+    _lastError = null;
+    _setStage('Loading the sign detector (WebView)...'); // the screens rebuild the preview
+    return _buildWebView();
+  }
+
+  /// Android camera permission: the app itself has to ask for it.
+  Future<bool> _askPermission() async {
+    try {
+      final cams = await availableCameras();
+      final front = cams.firstWhere(
+          (x) => x.lensDirection == CameraLensDirection.front,
+          orElse: () => cams.first);
+      final cc =
+          CameraController(front, ResolutionPreset.low, enableAudio: false);
+      await cc.initialize();
+      await cc.dispose();
+      _log('camera permission OK');
+      return true;
+    } catch (_) {
+      _broken = true;
+      _fail('Camera permission was refused. Allow the camera for this app '
+          'in the phone settings and try again.');
+      return false;
+    }
+  }
+
+  Future<bool> _buildNative() {
+    _readyC = Completer<bool>();
+    _ready = false;
+    _started = false;
+    _broken = false;
+    _reused = false;
+    _lastError = null;
+    _native = true;
+    _nativeBuilt = true;
+    _nativeId++;
+    _clock
+      ..reset()
+      ..start();
+    _log('starting the NATIVE detector');
+    _setStage('Loading the sign detector...');
+
+    _events ??= _eventChannel.receiveBroadcastStream().listen((e) {
+      if (_native && e is String) _onJson(e);
+    }, onError: (Object e) {
+      _broken = true;
+      _fail('Native detector events: $e');
+    });
+    // Asked BEFORE the camera starts: the camera plugin's dispose() unbinds
+    // every CameraX use case, so it must be finished before ours are bound.
+    _permission = _askPermission();
+    () async {
+      try {
+        await _methods.invokeMethod('init');
+      } catch (e) {
+        _broken = true; // e.g. MissingPluginException
+        _fail('Native detector: $e');
+      }
+    }();
+
+    return _readyC!.future.timeout(const Duration(seconds: 60), onTimeout: () {
+      _broken = true;
+      _fail('The native hand detector took too long to load.');
+      return false;
+    });
+  }
+
+  Future<bool> _buildWebView() {
+    _native = false;
     _readyC = Completer<bool>();
     _ready = false;
     _started = false;
@@ -131,25 +259,7 @@ class MediaPipeService {
 
     // The Android camera permission has to be asked for by the app itself.
     // It runs WHILE the page loads (before, the page waited for it).
-    _permission = () async {
-      try {
-        final cams = await availableCameras();
-        final front = cams.firstWhere(
-            (x) => x.lensDirection == CameraLensDirection.front,
-            orElse: () => cams.first);
-        final cc =
-            CameraController(front, ResolutionPreset.low, enableAudio: false);
-        await cc.initialize();
-        await cc.dispose();
-        _log('camera permission OK');
-        return true;
-      } catch (_) {
-        _broken = true;
-        _fail('Camera permission was refused. Allow the camera for this app '
-            'in the phone settings and try again.');
-        return false;
-      }
-    }();
+    _permission = _askPermission();
     c.loadHtmlString(kWebViewPageHtml, baseUrl: 'https://hamkalaam.app/');
 
     // Safety net: the page should be ready well within a minute.
@@ -163,6 +273,16 @@ class MediaPipeService {
 
   /// True when the kept page still runs our script (3 s limit).
   Future<bool> _isAlive() async {
+    if (_native) {
+      try {
+        final r = await _methods
+            .invokeMethod<bool>('alive')
+            .timeout(const Duration(seconds: 3));
+        return r == true;
+      } catch (_) {
+        return false;
+      }
+    }
     try {
       final r = await _controller!
           .runJavaScriptReturningResult('typeof window.hkStart')
@@ -175,6 +295,13 @@ class MediaPipeService {
 
   /// Camera off and the WebView thrown away (used for rebuild and logout).
   void _destroy() {
+    if (_native) {
+      // camera off + models closed (a new native detector on the next init)
+      _nativeBuilt = false;
+      _events?.cancel();
+      _events = null;
+      _methods.invokeMethod('dispose').catchError((_) => null);
+    }
     final c = _controller;
     _controller = null;
     _ready = false;
@@ -211,6 +338,18 @@ class MediaPipeService {
     } catch (_) {}
   }
 
+  /// A detector command: the page's hk...() call, or the native method of the
+  /// same meaning. A failure is logged and otherwise ignored, as for [_js].
+  Future<void> _cmd(String js, String method, [Map<String, dynamic>? args]) async {
+    if (!_native) return _js(js);
+    if (!_nativeBuilt) return;
+    try {
+      await _methods.invokeMethod(method, args);
+    } catch (e) {
+      _log('native $method failed: $e');
+    }
+  }
+
   void _fail(String message) {
     _lastError ??= message;
     if (_readyC != null && !_readyC!.isCompleted) _readyC!.complete(false);
@@ -218,9 +357,14 @@ class MediaPipeService {
   }
 
   void _onMessage(JavaScriptMessage m) {
+    if (!_native) _onJson(m.message);
+  }
+
+  /// One message from the page or the native detector (the same JSON).
+  void _onJson(String text) {
     Map<String, dynamic> msg;
     try {
-      msg = jsonDecode(m.message) as Map<String, dynamic>;
+      msg = jsonDecode(text) as Map<String, dynamic>;
     } catch (_) {
       return;
     }
@@ -331,17 +475,27 @@ class MediaPipeService {
       _lastError = null;
       ok = await _startOnce();
     }
+    if (!ok && _native && _wantRunning) {
+      // the native camera did not start: this run uses the WebView instead
+      _log('native detector failed (camera): ${_lastError ?? '?'} - using the WebView');
+      _nativeGaveUp = true;
+      _destroy();
+      _wantRunning = true;
+      _lastError = null;
+      _setStage('Loading the sign detector (WebView)...'); // the screens rebuild the preview
+      ok = await _startOnce();
+    }
     return ok;
   }
 
   Future<bool> _startOnce() async {
     final ok = await init();
-    if (!ok || _controller == null) return false;
+    if (!ok || !_built) return false;
     if (_permission != null && !await _permission!) return false;
     if (!_wantRunning) return false; // the screen closed while loading
     _setStage('Starting camera...');
     _startedC = Completer<bool>();
-    await _js("hkStart('$_facing')");
+    await _cmd("hkStart('$_facing')", 'start', {'facing': _facing});
     final started = await _startedC!.future
         .timeout(const Duration(seconds: 25), onTimeout: () {
       _broken = true;
@@ -349,7 +503,7 @@ class MediaPipeService {
       return false;
     });
     if (started && !_wantRunning) {
-      _js('hkStop()'); // screen closed while the camera was starting
+      _cmd('hkStop()', 'stop'); // screen closed while the camera was starting
       _started = false;
       return false;
     }
@@ -363,14 +517,14 @@ class MediaPipeService {
   /// Switches between the front and the back camera. Returns true when the
   /// new camera is running. (If it fails, the old camera is started again.)
   Future<bool> switchCamera() async {
-    if (_controller == null || !_ready) return false;
+    if (!_built || !_ready) return false;
     final previous = _facing;
     _facing = previous == 'user' ? 'environment' : 'user';
     _started = false;
     _segments.clear();
     _face = FaceReading.none;
     _lastError = null;
-    await _js('hkStop()');
+    await _cmd('hkStop()', 'stop');
     await Future.delayed(const Duration(milliseconds: 300));
     var ok = await startDetection();
     if (!ok) {
@@ -378,7 +532,7 @@ class MediaPipeService {
       _facing = previous;
       _started = false;
       _lastError = null;
-      await _js('hkStop()');
+      await _cmd('hkStop()', 'stop');
       await Future.delayed(const Duration(milliseconds: 300));
       await startDetection();
     }
@@ -390,7 +544,7 @@ class MediaPipeService {
     _segments.clear();
     _face = FaceReading.none;
     _status = SegmentStatus.idle;
-    _js('hkStop()');
+    _cmd('hkStop()', 'stop');
     _results.add(HandDetectionResult.none);
   }
 
@@ -399,15 +553,14 @@ class MediaPipeService {
   Future<HandWindow> recordWindow({
     Duration duration = const Duration(milliseconds: 2500),
   }) async {
-    final c = _controller;
-    if (c == null || !_started) {
+    if (!_built || !_started) {
       await Future.delayed(duration);
       return HandWindow.empty;
     }
     _windowC = Completer<HandWindow>();
-    await _js('hkWindow(true)');
+    await _cmd('hkWindow(true)', 'window', {'on': true});
     await Future.delayed(duration);
-    await _js('hkWindow(false)');
+    await _cmd('hkWindow(false)', 'window', {'on': false});
     return _windowC!.future
         .timeout(const Duration(seconds: 5), onTimeout: () => HandWindow.empty);
   }
@@ -428,11 +581,11 @@ class MediaPipeService {
 
   void startContinuous() {
     _segments.clear();
-    _js('hkContinuous(true)');
+    _cmd('hkContinuous(true)', 'continuous', {'on': true});
   }
 
   void stopContinuous() {
-    _js('hkContinuous(false)');
+    _cmd('hkContinuous(false)', 'continuous', {'on': false});
     _segments.clear();
   }
 

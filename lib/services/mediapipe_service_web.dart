@@ -81,6 +81,9 @@ class MediaPipeService {
 
   bool get usingBackCamera => false;
 
+  /// Only the phone app has a native detector.
+  bool get usingNativeDetector => false;
+
   /// Not used on the web (the browser picks its own camera).
   Future<bool> switchCamera() async => false;
 

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -185,6 +185,11 @@ class _LiveTestRecordScreenState extends State<LiveTestRecordScreen> {
       return;
     }
     final d = res['data'] as Map<String, dynamic>;
+    if (kDebugMode) {
+      // CP5 test log: tools/compare_detectors.py --log reads these lines
+      debugPrint('[live-test] clip ${d['id']} path=${_mp.usingNativeDetector ? 'native' : 'webview'} '
+          'word=${d['true_word']} guess=${d['guess']} correct=${d['correct']}');
+    }
     setState(() {
       _last = d;
       _counts[_word] = (d['clips_for_word'] as num?)?.toInt() ?? ((_counts[_word] ?? 0) + 1);

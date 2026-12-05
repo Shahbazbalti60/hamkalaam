@@ -334,7 +334,7 @@ class _AdminModelScreenState extends State<AdminModelScreen> {
         _row('Status', trained
             ? (face['loaded'] == true ? 'Loaded and ready' : 'Ready (loads on first use)')
             : 'Model file missing'),
-        _row('Mapping', 'Question = surprise/fear, Negation = anger/disgust/contempt'),
+        _row('Mapping', 'Question = surprise/fear, Anger = anger/disgust/contempt'),
         _row('Classes', (face['classes'] as List? ?? []).join(', ')),
         if (rows.isEmpty && trained)
           const Padding(

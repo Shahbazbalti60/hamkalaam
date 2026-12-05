@@ -75,7 +75,10 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> {
         return {
           'urdu': sentence['urdu_sentence'] ?? '',
           'words': sentence['word_sequence'] ?? '',
-          'expression': sentence['expression_context'] ?? 'Neutral',
+          // old sessions saved "Negation": that group is now called "Anger"
+          'expression': sentence['expression_context'] == 'Negation'
+              ? 'Anger'
+              : (sentence['expression_context'] ?? 'Neutral'),
         };
       }).toList(),
     };
@@ -383,6 +386,7 @@ class _SessionCardState extends State<_SessionCard> {
         return Colors.green;
       case 'Sad':
         return Colors.indigo;
+      case 'Anger':
       case 'Negation':
         return Colors.red;
       case 'Affirmation':

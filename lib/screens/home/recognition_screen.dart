@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
 import 'package:provider/provider.dart';
@@ -529,6 +529,12 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
         final first = (result['results'] as List).first as Map<String, dynamic>;
         final label = first['label'] as String;
         final confidence = (first['confidence'] as num).toDouble();
+        if (kDebugMode) {
+          // CP5 test log: tools/compare_face_log.py reads these lines
+          debugPrint('[face] path=${_mediaPipeService.usingNativeDetector ? 'native' : 'webview'} '
+              't=${DateTime.now().millisecondsSinceEpoch} label=$label '
+              'conf=${confidence.toStringAsFixed(3)}');
+        }
         // The badge shows a smoothed value (last _badgeWindow results, newer
         // ones count more), so it does not flicker from frame to frame.
         _recentExpr.add(MapEntry(label, confidence));
@@ -579,7 +585,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
   /// The expression of the whole signed sequence: an expression other than
   /// Neutral counts only if it made up at least half of the confident face
   /// frames seen while signing. Otherwise the sentence stays Neutral, so one
-  /// stray frown does not turn a sentence into a negation.
+  /// stray frown does not turn a sentence into Anger.
   String _dominantExpression() {
     if (_exprVotes.isEmpty) return 'Neutral';
     final counts = <String, int>{};
@@ -599,7 +605,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
 
   static const Map<String, IconData> _exprIcons = {
     'Question': Icons.help_outline,
-    'Negation': Icons.close,
+    'Anger': Icons.sentiment_very_dissatisfied,
     'Affirmation': Icons.check,
     'Neutral': Icons.remove,
     'Happy': Icons.sentiment_satisfied_alt,
@@ -607,7 +613,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
   };
   static const Map<String, Color> _exprColors = {
     'Question': Color(0xFFF9A825),
-    'Negation': Color(0xFFC62828),
+    'Anger': Color(0xFFC62828),
     'Affirmation': Color(0xFF2E7D32),
     'Neutral': Color(0xFF546E7A),
     'Happy': Color(0xFF2E7D32),

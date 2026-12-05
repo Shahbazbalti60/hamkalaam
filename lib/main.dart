@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'services/detector_flags.dart';
 import 'package:hamkalaam/config/app_config.dart';
 import 'package:provider/provider.dart';
 import 'package:hamkalaam/config/app_config.dart';
@@ -9,6 +11,10 @@ import 'package:hamkalaam/config/app_config.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // The native detector turns its camera pictures upright for portrait only.
+  if (kUseNativeDetector) {
+    await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+  }
   await AppConfig.load();
   runApp(
     ChangeNotifierProvider(
