@@ -55,6 +55,18 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
+
+# App icon (Android only). Regenerate with:  dart run flutter_launcher_icons
+# The foreground PNG already has its own padding, so the inset is 0.
+flutter_launcher_icons:
+  android: "ic_launcher"
+  ios: false
+  image_path: "assets/icon/logo_1024.png"
+  adaptive_icon_background: "#203864"
+  adaptive_icon_foreground: "assets/icon/logo_foreground_1024.png"
+  adaptive_icon_foreground_inset: 0
+  min_sdk_android: 24
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
