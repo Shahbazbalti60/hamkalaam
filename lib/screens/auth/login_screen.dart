@@ -23,6 +23,10 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _obscurePassword = true;
   String? _errorMessage;
 
+  /// Server icon + "Server: ..." line on this screen. Hidden: the app uses
+  /// AppConfig.defaultHost. Set to true to show them again.
+  static const bool _showServerSettings = false;
+
   @override
   void initState() {
     super.initState();
@@ -205,14 +209,17 @@ class _LoginScreenState extends State<LoginScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Align(
-                alignment: Alignment.centerRight,
-                child: IconButton(
-                  tooltip: 'Server address',
-                  icon: const Icon(Icons.dns_outlined, color: Color(0xFF2E5090)),
-                  onPressed: _showServerDialog,
-                ),
-              ),
+              if (_showServerSettings)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: IconButton(
+                    tooltip: 'Server address',
+                    icon: const Icon(Icons.dns_outlined, color: Color(0xFF2E5090)),
+                    onPressed: _showServerDialog,
+                  ),
+                )
+              else
+                const SizedBox(height: 48), // same space as the icon, so the layout does not move
               const SizedBox(height: 16),
 
               // Header
@@ -249,11 +256,13 @@ class _LoginScreenState extends State<LoginScreen> {
                         color: Colors.grey,
                       ),
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Server: ${AppConfig.apiHost}',
-                      style: const TextStyle(fontSize: 11, color: Colors.grey),
-                    ),
+                    if (_showServerSettings) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Server: ${AppConfig.apiHost}',
+                        style: const TextStyle(fontSize: 11, color: Colors.grey),
+                      ),
+                    ],
                   ],
                 ),
               ),
