@@ -6,11 +6,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// and is remembered on the phone, so changing network (home Wi-Fi,
 /// university Wi-Fi, PC hotspot) needs no rebuild.
 ///
-/// Find the PC's address with `ipconfig` in PowerShell (IPv4 Address under
-/// the Wi-Fi adapter). Use  http://<that address>:5000
+/// Default = the deployed server (Lightsail); a local PC needs `http://<its ipconfig IPv4>:5000`.
 class AppConfig {
   /// Used until another address is saved.
-  static const String defaultHost = 'http://192.168.100.58:5000';
+  static const String defaultHost = 'http://15.135.247.208:5000';
 
   static const String _key = 'server_host';
 
