@@ -47,6 +47,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
   bool _isStarting = false;
   bool _signingNow = false; // a word is being captured right now
   bool _classifying = false;
+  bool _offline = false; // the server did not answer
   bool _finishing = false; // building / speaking the sentence
   bool _ticking = false;
   Timer? _tickTimer;
@@ -392,6 +393,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
     }
 
     _mediaPipeService.startContinuous();
+    _checkServer(); // not awaited: signing starts at once
     setState(() {
       _listening = true;
       _signingNow = false;
@@ -662,6 +664,12 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
     );
   }
 
+  /// Shows or hides the offline banner when signing starts.
+  Future<void> _checkServer() async {
+    final reachable = await _recognitionService.serverReachable();
+    if (mounted) setState(() => _offline = !reachable);
+  }
+
   Future<void> _classifySegment(HandWindow seg) async {
     final token = _token;
     if (token == null || !_listening) return;
@@ -676,6 +684,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
       handFrames: seg.handFrames,
     );
     if (!mounted) return;
+    _offline = result['offline'] == true;
     if (!_listening) {
       setState(() => _classifying = false);
       return;
@@ -1008,6 +1017,33 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
                         ? 'Hand Detected${_handCount > 1 ? " ($_handCount)" : ""}'
                         : 'Searching for hand...',
                     style: const TextStyle(color: Colors.white, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+        // Offline banner: over the camera, so it is always visible.
+        if (_offline)
+          Positioned(
+            top: 60,
+            left: 16,
+            right: 16,
+            child: Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.red[700],
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.wifi_off, color: Colors.white),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      RecognitionService.offlineMessage,
+                      style: TextStyle(color: Colors.white),
+                    ),
                   ),
                 ],
               ),

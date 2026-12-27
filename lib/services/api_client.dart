@@ -11,7 +11,8 @@ import 'auth_service.dart';
 /// Login / register / logout / password calls are never retried.
 class ApiClient {
   static Dio create() {
-    final dio = Dio();
+    // Fail fast when the server cannot be reached.
+    final dio = Dio(BaseOptions(connectTimeout: const Duration(seconds: 8)));
 
     dio.interceptors.add(
       InterceptorsWrapper(

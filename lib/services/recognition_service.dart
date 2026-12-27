@@ -16,6 +16,22 @@ class RecognitionService {
 
   static String get baseUrl => '${AppConfig.apiHost}/api/recognition';
 
+  static const String offlineMessage =
+      'Cannot reach the server. Check your internet connection.';
+
+  /// Quick GET /api/health check. False only if the server gave no answer.
+  Future<bool> serverReachable() async {
+    try {
+      await _dio.get(
+        '${AppConfig.apiHost}/api/health',
+        options: Options(receiveTimeout: const Duration(seconds: 8)),
+      );
+      return true;
+    } on DioException catch (e) {
+      return e.response != null;
+    }
+  }
+
   Options _authHeader(String token, {Duration? receiveTimeout}) {
     return Options(
       headers: {'Authorization': 'Bearer $token'},
@@ -87,7 +103,11 @@ class RecognitionService {
         };
       }
     } on DioException catch (e) {
-      return {'success': false, 'message': _errorMessage(e)};
+      return {
+        'success': false,
+        'offline': e.response == null,
+        'message': _errorMessage(e),
+      };
     }
     return {'success': false, 'message': 'Something went wrong'};
   }
@@ -221,6 +241,6 @@ class RecognitionService {
     } else if (e.response?.data is Map && e.response?.data['error'] != null) {
       return e.response!.data['error'].toString();
     }
-    return 'Cannot connect to server';
+    return e.response == null ? offlineMessage : 'Cannot connect to server';
   }
 }
