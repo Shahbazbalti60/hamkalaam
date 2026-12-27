@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../data/psl_words_ur.dart';
@@ -62,6 +63,8 @@ class _LiveTestRecordScreenState extends State<LiveTestRecordScreen> {
   @override
   void initState() {
     super.initState();
+    // The detector needs an upright picture: portrait only on this screen.
+    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     _mp.stage.addListener(_onStage);
     _handSub = _mp.results.listen((r) {
       if (mounted && r.handDetected != _hand) setState(() => _hand = r.handDetected);
@@ -75,6 +78,7 @@ class _LiveTestRecordScreenState extends State<LiveTestRecordScreen> {
     _handSub?.cancel();
     _mp.stage.removeListener(_onStage);
     _mp.release(); // camera off; detector stays loaded for next time
+    SystemChrome.setPreferredOrientations([]); // back to the system default
     super.dispose();
   }
 

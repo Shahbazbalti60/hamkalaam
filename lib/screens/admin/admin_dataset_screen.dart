@@ -385,9 +385,11 @@ class _AdminDatasetScreenState extends State<AdminDatasetScreen> {
     final parentContext = context;
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true, // may use the full height in landscape
+      useSafeArea: true,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (context) => Padding(
+      builder: (context) => SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,

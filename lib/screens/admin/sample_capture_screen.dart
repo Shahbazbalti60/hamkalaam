@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../services/auth_service.dart';
@@ -113,6 +114,8 @@ class _SampleCaptureScreenState extends State<SampleCaptureScreen> {
   @override
   void initState() {
     super.initState();
+    // The detector needs an upright picture: portrait only on this screen.
+    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     _loadSettings();
     _initCamera();
     _analyser?.load().then((_) {
@@ -130,6 +133,7 @@ class _SampleCaptureScreenState extends State<SampleCaptureScreen> {
     _controller = null;
     _analyser?.dispose();
     _deleteAllTakes();
+    SystemChrome.setPreferredOrientations([]); // back to the system default
     super.dispose();
   }
 

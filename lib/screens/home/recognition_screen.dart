@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:camera/camera.dart';
 import 'package:provider/provider.dart';
 import 'package:audioplayers/audioplayers.dart';
@@ -116,6 +117,8 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
   @override
   void initState() {
     super.initState();
+    // The detector needs an upright picture: portrait only on this screen.
+    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     _loadPause();
     _mediaPipeService.stage.addListener(_onStage);
     _initializeCameraFuture = _initCamera();
@@ -341,6 +344,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> {
     _mediaPipeService.stage.removeListener(_onStage);
     _mediaPipeService.release(); // camera off; detector stays loaded for next time
     _audioPlayer.dispose();
+    SystemChrome.setPreferredOrientations([]); // back to the system default
     super.dispose();
   }
 
