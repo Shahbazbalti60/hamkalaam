@@ -35,11 +35,18 @@ class _SplashScreenState extends State<SplashScreen>
     _navigateAfterDelay();
   }
 
-  Future<void> _navigateAfterDelay() async {
-    await Future.delayed(const Duration(seconds: 3));
-    if (!mounted) return;
+  /// Shows the logo for at least [_minShow], and waits for the saved login
+  /// (which may need a token refresh) for at most [_maxWait].
+  static const Duration _minShow = Duration(milliseconds: 1500);
+  static const Duration _maxWait = Duration(seconds: 10);
 
+  Future<void> _navigateAfterDelay() async {
     final authService = Provider.of<AuthService>(context, listen: false);
+    await Future.wait([
+      Future.delayed(_minShow),
+      authService.ready.timeout(_maxWait, onTimeout: () {}),
+    ]);
+    if (!mounted) return;
 
     if (authService.isLoggedIn) {
       if (authService.isAdmin) {
@@ -72,66 +79,71 @@ class _SplashScreenState extends State<SplashScreen>
     return Scaffold(
       backgroundColor: const Color(0xFF1F3864),
       body: Center(
-        child: FadeTransition(
-          opacity: _fadeAnimation,
-          child: ScaleTransition(
-            scale: _scaleAnimation,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  width: 120,
-                  height: 120,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(30),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.2),
-                        blurRadius: 20,
-                        offset: const Offset(0, 10),
-                      ),
-                    ],
+        // Scrolls when the screen is too short (e.g. a phone in landscape).
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(vertical: 24),
+          child: FadeTransition(
+            opacity: _fadeAnimation,
+            child: ScaleTransition(
+              scale: _scaleAnimation,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    width: 120,
+                    height: 120,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(30),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.2),
+                          blurRadius: 20,
+                          offset: const Offset(0, 10),
+                        ),
+                      ],
+                    ),
+                    child: const Icon(
+                      Icons.sign_language,
+                      size: 70,
+                      color: Color(0xFF1F3864),
+                    ),
                   ),
-                  child: const Icon(
-                    Icons.sign_language,
-                    size: 70,
-                    color: Color(0xFF1F3864),
+                  const SizedBox(height: 32),
+                  const Text(
+                    'HamKalaam',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 36,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1.5,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 32),
-                const Text(
-                  'HamKalaam',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 36,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 1.5,
+                  const SizedBox(height: 8),
+                  const Text(
+                    'ہم کلام',
+                    style: TextStyle(
+                      color: Colors.white70,
+                      fontSize: 22,
+                      letterSpacing: 1,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'ہم کلام',
-                  style: TextStyle(
-                    color: Colors.white70,
-                    fontSize: 22,
-                    letterSpacing: 1,
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Pakistan Sign Language Recognition',
+                    style: TextStyle(
+                      color: Colors.white54,
+                      fontSize: 14,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Pakistan Sign Language Recognition',
-                  style: TextStyle(
+                  const SizedBox(height: 60),
+                  const CircularProgressIndicator(
                     color: Colors.white54,
-                    fontSize: 14,
+                    strokeWidth: 2,
                   ),
-                ),
-                const SizedBox(height: 60),
-                const CircularProgressIndicator(
-                  color: Colors.white54,
-                  strokeWidth: 2,
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

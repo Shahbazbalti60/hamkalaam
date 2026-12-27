@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -13,7 +14,9 @@ class AuthService extends ChangeNotifier {
   static AuthService? instance;
 
   // Plain Dio (no auto-retry) for login/register/logout/renew/password.
-  final Dio _plainDio = Dio();
+  // The connect timeout stops a call from hanging when there is no network.
+  final Dio _plainDio =
+      Dio(BaseOptions(connectTimeout: const Duration(seconds: 8)));
   // Dio with automatic "renew token and retry once" for logged-in calls.
   late final Dio _authedDio = ApiClient.create();
 
@@ -23,7 +26,13 @@ class AuthService extends ChangeNotifier {
   // between web (127.0.0.1) and phone (LAN IP) testing.
   static String get baseUrl => '${AppConfig.apiHost}/api/auth';
 
+  static const _accessKey = 'access_token';
+  static const _refreshKey = 'refresh_token';
+
   String? _accessToken;
+  // Lives 30 days on the server and is renewed with every refresh, so the
+  // user stays logged in until they press Logout.
+  String? _refreshToken;
   String? _userRole;
   String? _userName;
   String? _userEmail;
@@ -40,9 +49,13 @@ class AuthService extends ChangeNotifier {
   bool get isLoggedIn => _accessToken != null;
   bool get isAdmin => _userRole == 'Admin';
 
+  /// Completes when the saved login has been read (and refreshed if needed).
+  /// The splash screen waits for this before choosing Home or Login.
+  late final Future<void> ready;
+
   AuthService() {
     instance = this;
-    _loadToken();
+    ready = _loadToken();
   }
 
   @override
@@ -54,22 +67,56 @@ class AuthService extends ChangeNotifier {
 
   Future<void> _loadToken() async {
     try {
-      final stored = await _storage.read(key: 'access_token');
-      if (stored != null) {
-        if (JwtDecoder.isExpired(stored)) {
-          // Too old to renew — throw it away so the app goes to login
-          // instead of failing on every request.
-          await _storage.delete(key: 'access_token');
+      final stored = await _storage.read(key: _accessKey);
+      final refresh = await _storage.read(key: _refreshKey);
+      final refreshOk = refresh != null && !JwtDecoder.isExpired(refresh);
+      _refreshToken = refreshOk ? refresh : null;
+
+      if (stored != null && !JwtDecoder.isExpired(stored)) {
+        _useToken(stored);
+      } else if (refreshOk) {
+        // The 8-hour access token ran out while the app was closed:
+        // get a new one with the refresh token.
+        _accessToken = stored;
+        final result = await _refresh();
+        if (result == _RefreshResult.rejected) {
+          await _clearSession();
+        } else if (stored != null) {
+          // ok, or no network: stay logged in. With no network the old
+          // token is kept and ApiClient refreshes it on the next request.
+          _useToken(_accessToken!);
+        } else if (result == _RefreshResult.ok) {
+          _useToken(_accessToken!);
         } else {
-          _accessToken = stored;
-          _extractUserInfo(stored);
-          _startRenewTimer();
-          notifyListeners();
+          _accessToken = null;
         }
+      } else {
+        // Nothing usable is left: go to Login.
+        await _clearSession();
       }
     } catch (e) {
+      if (kDebugMode) debugPrint('[auth] could not load the saved login: $e');
       _accessToken = null;
     }
+  }
+
+  void _useToken(String token) {
+    _accessToken = token;
+    _extractUserInfo(token);
+    _startRenewTimer();
+    notifyListeners();
+  }
+
+  /// Forgets the login on this phone (memory and secure storage).
+  Future<void> _clearSession() async {
+    _renewTimer?.cancel();
+    _accessToken = null;
+    _refreshToken = null;
+    _userRole = null;
+    _userName = null;
+    _userEmail = null;
+    await _storage.delete(key: _accessKey);
+    await _storage.delete(key: _refreshKey);
   }
 
   void _extractUserInfo(String token) {
@@ -101,14 +148,34 @@ class AuthService extends ChangeNotifier {
     });
   }
 
-  /// Exchanges the current (still valid) token for a new one.
+  /// Gets a fresh access token: with the refresh token if there is one
+  /// (works even after the access token has expired), otherwise with the
+  /// old /renew call (logins saved before refresh tokens were stored).
   /// Safe to call from several places at once — they share one request.
+  /// ApiClient calls this when a request comes back 401.
   Future<bool> renewToken() {
-    if (_accessToken == null) return Future.value(false);
+    if (_accessToken == null && _refreshToken == null) return Future.value(false);
     return _renewInFlight ??= _doRenew().whenComplete(() => _renewInFlight = null);
   }
 
   Future<bool> _doRenew() async {
+    if (_refreshToken != null) {
+      final result = await _refresh();
+      if (result == _RefreshResult.ok) {
+        _extractUserInfo(_accessToken!);
+        notifyListeners();
+        return true;
+      }
+      if (result == _RefreshResult.rejected) {
+        // Logged out elsewhere, password reset, or account turned off:
+        // stop trying, and the next app start goes to Login.
+        _renewTimer?.cancel();
+        _refreshToken = null;
+        await _storage.delete(key: _accessKey);
+        await _storage.delete(key: _refreshKey);
+      }
+      return false;
+    }
     try {
       final response = await _plainDio.post(
         '$baseUrl/renew',
@@ -117,7 +184,7 @@ class AuthService extends ChangeNotifier {
       final newToken = response.data['access_token'] as String?;
       if (response.statusCode == 200 && newToken != null) {
         _accessToken = newToken;
-        await _storage.write(key: 'access_token', value: newToken);
+        await _storage.write(key: _accessKey, value: newToken);
         _extractUserInfo(newToken);
         notifyListeners();
         return true;
@@ -129,6 +196,36 @@ class AuthService extends ChangeNotifier {
       }
     } catch (_) {}
     return false;
+  }
+
+  /// POST /api/auth/refresh with the refresh token. On success both tokens
+  /// are replaced (the server slides the 30 days forward) and saved.
+  Future<_RefreshResult> _refresh() async {
+    final refresh = _refreshToken;
+    if (refresh == null) return _RefreshResult.rejected;
+    try {
+      final response = await _plainDio.post(
+        '$baseUrl/refresh',
+        options: Options(headers: {'Authorization': 'Bearer $refresh'}),
+      );
+      final data = response.data;
+      final newAccess = data is Map ? data['access_token'] as String? : null;
+      final newRefresh = data is Map ? data['refresh_token'] as String? : null;
+      if (response.statusCode == 200 && newAccess != null) {
+        _accessToken = newAccess;
+        await _storage.write(key: _accessKey, value: newAccess);
+        if (newRefresh != null) {
+          _refreshToken = newRefresh;
+          await _storage.write(key: _refreshKey, value: newRefresh);
+        }
+        return _RefreshResult.ok;
+      }
+    } on DioException catch (e) {
+      final code = e.response?.statusCode;
+      if (code == 401 || code == 403 || code == 422) return _RefreshResult.rejected;
+      return _RefreshResult.noNetwork; // no answer, or a server error
+    } catch (_) {}
+    return _RefreshResult.noNetwork;
   }
 
   // ───────────────────────── login / register ─────────────────────────
@@ -145,7 +242,11 @@ class AuthService extends ChangeNotifier {
 
       if (response.statusCode == 200) {
         _accessToken = response.data['access_token'];
-        await _storage.write(key: 'access_token', value: _accessToken);
+        await _storage.write(key: _accessKey, value: _accessToken);
+        _refreshToken = response.data['refresh_token'] as String?;
+        if (_refreshToken != null) {
+          await _storage.write(key: _refreshKey, value: _refreshToken);
+        }
         _extractUserInfo(_accessToken!);
         _startRenewTimer();
         _isLoading = false;
@@ -245,24 +346,20 @@ class AuthService extends ChangeNotifier {
 
   Future<void> logout() async {
     _renewTimer?.cancel();
-    try {
-      if (_accessToken != null) {
+    // Cancel both tokens on the server (each goes on the blocklist).
+    for (final token in [_accessToken, _refreshToken]) {
+      if (token == null) continue;
+      try {
         await _plainDio.post(
           '$baseUrl/logout',
-          options: Options(
-            headers: {'Authorization': 'Bearer $_accessToken'},
-          ),
+          options: Options(headers: {'Authorization': 'Bearer $token'}),
         );
+      } catch (e) {
+        // Even if logout API fails, clear local tokens
       }
-    } catch (e) {
-      // Even if logout API fails, clear local tokens
     }
 
-    _accessToken = null;
-    _userRole = null;
-    _userName = null;
-    _userEmail = null;
-    await _storage.delete(key: 'access_token');
+    await _clearSession();
     MediaPipeService.resetShared(); // camera off, kept detector thrown away
     notifyListeners();
   }
@@ -348,3 +445,9 @@ class AuthService extends ChangeNotifier {
     return {'success': false, 'message': 'Something went wrong'};
   }
 }
+
+/// Outcome of one refresh call.
+///   ok        - new tokens saved
+///   rejected  - the server refused the refresh token (log in again)
+///   noNetwork - no answer from the server; keep the login and retry later
+enum _RefreshResult { ok, rejected, noNetwork }
