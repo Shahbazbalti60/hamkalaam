@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:dio/dio.dart';
 import 'package:provider/provider.dart';
 import '../../config/app_config.dart';
@@ -20,6 +22,10 @@ class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _emailFocus = FocusNode();
+  /// E-mails that signed in on this phone. Passwords are never stored here.
+  static const String _emailsKey = 'saved_emails';
+  List<String> _savedEmails = [];
   bool _obscurePassword = true;
   String? _errorMessage;
 
@@ -30,6 +36,9 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      if (mounted) _savedEmails = prefs.getStringList(_emailsKey) ?? [];
+    });
     // Use the saved server address (if the person set one).
     AppConfig.load().then((_) {
       if (mounted) setState(() {});
@@ -147,8 +156,17 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void dispose() {
     _emailController.dispose();
+    _emailFocus.dispose();
     _passwordController.dispose();
     super.dispose();
+  }
+
+  /// Keeps the last 5 e-mails, newest first.
+  Future<void> _rememberEmail(String email) async {
+    final prefs = await SharedPreferences.getInstance();
+    final old = prefs.getStringList(_emailsKey) ?? [];
+    final emails = [email, ...old.where((e) => e != email)].take(5).toList();
+    await prefs.setStringList(_emailsKey, emails);
   }
 
   Future<void> _login() async {
@@ -165,6 +183,9 @@ class _LoginScreenState extends State<LoginScreen> {
     if (!mounted) return;
 
     if (result['success']) {
+      TextInput.finishAutofillContext(); // the phone may offer to save it
+      await _rememberEmail(_emailController.text.trim());
+      if (!mounted) return;
       if (result['role'] == 'Admin') {
         Navigator.pushReplacement(
           context,
@@ -297,13 +318,58 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
 
               // Form
-              Form(
+              AutofillGroup(
+                // Offer to save the password only after a successful login.
+                onDisposeAction: AutofillContextAction.cancel,
+                child: Form(
                 key: _formKey,
                 child: Column(
                   children: [
                     // Email field
-                    TextFormField(
-                      controller: _emailController,
+                    RawAutocomplete<String>(
+                      textEditingController: _emailController,
+                      focusNode: _emailFocus,
+                      optionsBuilder: (value) {
+                        final typed = value.text.trim().toLowerCase();
+                        if (typed.isEmpty) return const Iterable<String>.empty();
+                        return _savedEmails.where((e) =>
+                            e.toLowerCase().startsWith(typed) &&
+                            e.toLowerCase() != typed);
+                      },
+                      optionsViewBuilder: (context, onSelected, options) =>
+                          Align(
+                        alignment: Alignment.topLeft,
+                        child: Material(
+                          elevation: 4,
+                          borderRadius: BorderRadius.circular(12),
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                                maxHeight: 200,
+                                maxWidth:
+                                    MediaQuery.of(context).size.width - 48),
+                            child: ListView(
+                              padding: EdgeInsets.zero,
+                              shrinkWrap: true,
+                              children: [
+                                for (final email in options)
+                                  ListTile(
+                                    title: Text(email),
+                                    onTap: () => onSelected(email),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      fieldViewBuilder:
+                          (context, controller, focusNode, onSubmitted) =>
+                              TextFormField(
+                      controller: controller,
+                      focusNode: focusNode,
+                      autofillHints: const [
+                        AutofillHints.username,
+                        AutofillHints.email,
+                      ],
                       keyboardType: TextInputType.emailAddress,
                       decoration: InputDecoration(
                         labelText: 'Email Address',
@@ -330,6 +396,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         return null;
                       },
                     ),
+                    ),
 
                     const SizedBox(height: 16),
 
@@ -337,6 +404,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     TextFormField(
                       controller: _passwordController,
                       obscureText: _obscurePassword,
+                      autofillHints: const [AutofillHints.password],
                       decoration: InputDecoration(
                         labelText: 'Password',
                         prefixIcon: const Icon(Icons.lock_outline),
@@ -435,6 +503,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ],
                 ),
+              ),
               ),
             ],
           ),
